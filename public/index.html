@@ -5072,7 +5072,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
     <div class="settings-grid">
       <div class="section">
         <h3>Rename people &amp; budgets</h3>
-        <p class="tiny" style="margin:-5px 0 12px;line-height:1.5">Change a name here and save. Existing teams, wins, standings and trades stay with that person. The commissioner PIN is required.</p>
+        <p class="tiny" style="margin:-5px 0 12px;line-height:1.5">Change a name here and save. Teams, live standings and trade records stay attached to that person. The commissioner PIN is required.</p>
         <div id="peopleEditor"></div>
         <button class="btn secondary" onclick="addPerson()" style="width:100%;margin-top:8px">+ Add person</button>
         <div class="field" style="margin-top:14px"><label>Teams per person</label><input id="teamCapInput" type="number" min="1" max="30"></div>
@@ -6968,9 +6968,19 @@ function buildPeopleEditor(){
 function addPerson(){state.players.push({name:`Player ${state.players.length+1}`,budget:50,remaining:50,teams:[]});buildPeopleEditor()}
 function removePerson(i){if(state.players[i].teams.length)return toast("Remove their assigned teams first or reset");state.players.splice(i,1);buildPeopleEditor()}
 function savePeople(){
+  // Never rename against stale placeholder data or merge two owners' identity.
+  if(!cvSyncReady||cvSyncServerVersion<=0)return toast("Room data is not synced yet. Reopen Settings after the room connects.");
+  const inputs=[...document.querySelectorAll("#peopleEditor [data-name]")];
+  if(inputs.length!==state.players.length)return toast("People changed in the room. Reopen Settings before saving.");
+  const originals=state.players.map(p=>String(p.name).trim().toLowerCase());
+  const requested=inputs.map((inp,i)=>inp.value.trim()||`Player ${i+1}`);
+  if(new Set(requested.map(n=>n.toLowerCase())).size!==requested.length)
+    return toast("Each person must have a different name.");
+  if(requested.some((n,i)=>n.toLowerCase()!==originals[i]&&originals.some((old,j)=>j!==i&&old===n.toLowerCase())))
+    return toast("That name already belongs to someone else. Choose another name first.");
   const renames=[],budgets=[];let clamped=false;
   const seen=new Set();
-  document.querySelectorAll("[data-name]").forEach(inp=>{
+  document.querySelectorAll("#peopleEditor [data-name]").forEach(inp=>{
     const i=+inp.dataset.name,p=state.players[i];if(!p)return;
     const oldName=p.name,oldBudget=p.budget,spent=Math.max(0,oldBudget-p.remaining);
     const requestedBudget=Math.max(0,+document.querySelector(`[data-budget="${i}"]`).value||0);
@@ -6981,6 +6991,15 @@ function savePeople(){
     if(oldName!==newName){window.cvTrades?.renameOwner(oldName,newName);renames.push([oldName,newName]);Object.values(state.assignments).forEach(a=>{if(a.player===oldName)a.player=newName});state.barrelOrder=state.barrelOrder.map(n=>n===oldName?newName:n)}
     if(oldBudget!==newBudget)budgets.push([newName,oldBudget,newBudget]);
   });
+  // Keep owner labels in the locally retained historical snapshots consistent.
+  if(renames.length){
+    const lookup=new Map(renames);
+    for(const snapshot of state.competitionSnapshots||[]){
+      for(const row of snapshot.rows||[]){
+        if(lookup.has(row.name))row.name=lookup.get(row.name);
+      }
+    }
+  }
   // keep the undo stack consistent with renames / budget edits so Undo never resurrects an old name or budget
   for(const entry of state.undoStack||[]){
     for(const sp of entry.snapshot.players||[]){
@@ -6996,6 +7015,8 @@ function savePeople(){
   else if(clamped)toast("Budget raised to cover money already spent");
   else toast("Settings saved");
   saveState();
+  // Rename-only edits recompute the visible board from cached NBA data.
+  if(renames.length)void window.refreshCompetitionBoard?.(false);
 }
 function saveStarterSource(){const ss=document.getElementById("starterSourceSelect");if(!ss)return;state.starterSource=ss.value==="curated"?"curated":"auto";persist();toast(state.starterSource==="curated"?"Starting 5: curated list only":"Starting 5: ESPN depth chart when synced, curated fallback");if(currentTeam&&document.getElementById("revealScreen").classList.contains("active"))showReveal(currentTeam)}
 function buildTeamEditorSelect(){
