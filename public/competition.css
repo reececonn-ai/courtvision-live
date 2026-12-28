@@ -2831,7 +2831,7 @@ body[data-screen="competitionScreen"] #broadcastTicker{
 body[data-screen="competitionScreen"] #tickerTrack{font-size:13px!important}
 @media(max-width:820px){
   body[data-screen="competitionScreen"] #broadcastTicker{
-    bottom:calc(58px + env(safe-area-inset-bottom))!important;
+    bottom:env(safe-area-inset-bottom)!important;
     height:40px!important;padding-bottom:0!important;
   }
 }
