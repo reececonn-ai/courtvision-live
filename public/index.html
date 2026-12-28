@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>CourtVision</title>
 <meta name="description" content="Live standings, today’s games and title chances." />
 <meta property="og:title" content="CourtVision" />
@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="/icon-180.png" />
 <link rel="icon" type="image/png" href="/icon-192.png" />
 <link rel="manifest" href="/manifest.webmanifest" />
-<link rel="stylesheet" href="/competition.css?v=comp91">
+<link rel="stylesheet" href="/competition.css?v=comp92">
 <link rel="stylesheet" href="/nbl-hub.css?v=11">
 <style>
 :root{
@@ -4476,9 +4476,10 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 /* Legacy draft shortcut overlay is permanently retired. */
 .presentation-tools{display:none!important}
 </style>
-<link rel="stylesheet" href="/phone.css?v=3">
-<link rel="stylesheet" href="/nerds.css?v=1">
-<link rel="stylesheet" href="/profiles.css?v=1">
+<link rel="stylesheet" href="/phone.css?v=4">
+<link rel="stylesheet" href="/nerds.css?v=2">
+<link rel="stylesheet" href="/profiles.css?v=2">
+<link rel="stylesheet" href="/weekly.css?v=1">
 </head>
 <body>
 <div class="noise"></div><div class="scanlines"></div><div class="flash" id="flash"></div>
@@ -4836,9 +4837,10 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 
 
         <section id="competitionDailyNumbers" class="cv-daily-strip" aria-label="Daily competition numbers"><p class="cv-daily-empty">Loading daily TL:DR…</p></section>
+        <section id="cvWeekly" aria-label="Weekly recap" hidden></section>
         <section class="comp-games-feature">          <article class="comp-slate-panel">
             <div class="comp-section-head">
-              <div><span class="comp-section-kicker">TODAY</span><strong id="competitionSlateTitle">TODAY’S GAMES</strong></div>
+              <div><span class="comp-section-kicker">WHO PLAYS WHO</span><strong id="competitionSlateTitle">TODAY’S GAMES</strong></div>
               <small id="competitionSlateDate">SYDNEY TIME</small>
             </div>
             <div class="comp-day-controls" aria-label="Game day">
@@ -7178,13 +7180,15 @@ setTimeout(cvStartSync,80);
 <script src="/nbl-hub.js?v=12"></script>
 <script src="/season-model.js?v=3"></script>
 <script src="/season-results.js?v=1"></script>
-<script src="/league-data.js?v=3"></script>
-<script src="/today.js?v=2"></script>
-<script src="/daily-brief.js?v=2"></script>
-<script src="/competition.js?v=comp71"></script>
-<script src="/profiles.js?v=1"></script>
-<script src="/trades.js?v=3"></script>
-<script src="/nerd-studio.js?v=39"></script>
+<script src="/league-data.js?v=4"></script>
+<script src="/team-colours.js?v=1"></script>
+<script src="/today.js?v=3"></script>
+<script src="/daily-brief.js?v=3"></script>
+<script src="/weekly.js?v=1"></script>
+<script src="/competition.js?v=comp72"></script>
+<script src="/profiles.js?v=2"></script>
+<script src="/trades.js?v=4"></script>
+<script src="/nerd-studio.js?v=40"></script>
 <script src="/nba-insights.js?v=3"></script>
 <script src="/nba-news.js?v=13" defer></script>
 <script src="/app-update.js?v=1" defer></script>

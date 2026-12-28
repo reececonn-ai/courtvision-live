@@ -25,6 +25,8 @@ jobs:
           node --check src/worker.js
           node --check public/nba-feeds.js
           node --check public/today.js
+          node --check public/team-colours.js
+          node --check public/weekly.js
           node --check public/shared.js
           node --check public/stage.js
           node --check public/app.js

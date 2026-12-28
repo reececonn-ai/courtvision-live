@@ -98,7 +98,7 @@
   }
   function proposalCard(p){
     const live=p.status==="voting";
-    return '<article class="trade-proposal '+esc(p.status)+'" data-trade-id="'+esc(p.id)+'"><div class="trade-proposal-head"><div><small>'+new Intl.DateTimeFormat("en-AU",{timeZone:"Australia/Sydney",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date(p.createdAt))+'</small><h3>'+esc(p.requester)+' ↔ '+esc(p.partner)+'</h3></div><div class="trade-vote-status">'+statusText(p)+'</div></div>'+
+    return '<article class="trade-proposal '+esc(p.status)+'" data-trade-id="'+esc(p.id)+'"><div class="trade-proposal-head"><div><small>'+new Intl.DateTimeFormat("en-AU",{timeZone:"Australia/Sydney",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date(p.createdAt))+'</small><h3>'+esc(p.requester)+' ⇄ '+esc(p.partner)+'</h3></div><div class="trade-vote-status">'+statusText(p)+'</div></div>'+
       '<div class="trade-preview">'+compactTeam(p.offeredTeam,p.requester+" sends")+'<div class="trade-swap-mark" aria-hidden="true">⇄</div>'+compactTeam(p.requestedTeam,p.partner+" sends")+'</div>'+
       (live?voteRows(p):'')+(approved(p)&&working!==p.id?'<button type="button" class="trade-submit" data-trade-finish="'+esc(p.id)+'">Finish this trade</button>':'')+(live?'<button type="button" class="trade-withdraw" data-trade-withdraw="'+esc(p.id)+'">Withdraw proposal</button>':'')+'</article>';
   }

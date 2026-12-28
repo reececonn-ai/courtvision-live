@@ -884,6 +884,7 @@
       '<div class="comp-race-row '+(i===0?'leader':'')+'" style="--prob:'+Math.max(1,r.winPct)+'%">'+
         '<div class="comp-race-rank">'+(i+1)+'</div>'+
         '<div class="comp-race-name"><div class="comp-race-name-line">'+ownerButton(r.name,r.name,"race")+'<b class="comp-race-record" aria-label="'+r.w+' wins, '+r.l+' losses">'+r.w+'–'+r.l+'</b></div><small class="comp-projection-stack"><span>ON TRACK FOR <b>'+r.liveProjected.toFixed(0)+' WINS</b></span></small><div class="cv-minis" data-games-for="'+esc(r.name)+'"></div></div>'+
+        (window.cvTeamColours&&r.w?window.cvTeamColours.bar([...r.teams].sort((a,b)=>b.ownerW-a.ownerW||a.name.localeCompare(b.name)).map(t=>[t.name,t.ownerW]).concat([["",r.bankedW||0]]),"cv-wins"):"")+
         '<div class="comp-race-pct" aria-label="Win percentage '+r.winPct.toFixed(1)+'">'+r.winPct.toFixed(1)+'<span>%</span></div>'+
         '<div class="comp-race-title" aria-label="Title chance '+title(r.probability)+' percent">'+title(r.probability)+'<span>%</span></div>'+
       '</div>'
@@ -1011,9 +1012,9 @@
     const date=new Date(g.date);if(!Number.isFinite(date.getTime()))return "";
     const gameDay=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"long",day:"numeric"}).format(date);
     const video=window.cvLeagueData?.videoFor(g),about=' data-highlights="'+esc([g.away,g.home,date.toISOString()].join("|"))+'"';
-    if(video)return '<a class="game-youtube-highlights is-ready"'+about+' href="'+video+'" target="_blank" rel="noopener noreferrer" aria-label="Watch the NBA’s highlights of '+esc(g.away)+' vs '+esc(g.home)+'"><span>▶ Watch highlights</span><small>NBA on YouTube</small></a>';
+    if(video)return '<a class="game-youtube-highlights is-ready"'+about+' href="'+video+'" target="_blank" rel="noopener noreferrer" aria-label="Watch the NBA’s highlights of '+esc(g.away)+' vs '+esc(g.home)+'"><span>► Watch highlights</span><small>NBA on YouTube</small></a>';
     const query="NBA "+g.away+" vs "+g.home+" full game highlights "+gameDay;
-    return '<a class="game-youtube-highlights"'+about+' href="https://www.youtube.com/results?search_query='+encodeURIComponent(query)+'" target="_blank" rel="noopener noreferrer" aria-label="Search YouTube highlights for '+esc(g.away)+' vs '+esc(g.home)+' on '+esc(gameDay)+'"><span>YouTube highlights ↗</span><small>Search this game · videos may appear after final</small></a>';
+    return '<a class="game-youtube-highlights"'+about+' href="https://www.youtube.com/results?search_query='+encodeURIComponent(query)+'" target="_blank" rel="noopener noreferrer" aria-label="Search YouTube highlights for '+esc(g.away)+' vs '+esc(g.home)+' on '+esc(gameDay)+'"><span>YouTube highlights</span><small>Search this game · videos may appear after final</small></a>';
   }
 
   // Swap search links for the real videos once the list has loaded, wherever they are on the page.
@@ -1244,7 +1245,7 @@
       const ao=teamOwner(g.away),ho=teamOwner(g.home);
       const scores=g.status==="FINAL"||g.status==="IN";
       const status=g.status==="SCHEDULED"?(g.timeTbd?"TIME TBD":timeSydney(g.date)):g.status==="IN"?(g.detail||"LIVE"):g.status==="FINAL"?"FINAL":g.status;
-      return '<article class="comp-game '+g.status.toLowerCase()+'" data-game="'+esc(g.id)+'"><div class="comp-game-main">'+
+      return '<article class="comp-game '+g.status.toLowerCase()+'"'+(window.cvTeamColours?' style="--away:'+window.cvTeamColours.mark(g.away)+';--home:'+window.cvTeamColours.mark(g.home)+'"':'')+' data-game="'+esc(g.id)+'"><div class="comp-game-main">'+
         (window.cvToday?'<div class="cv-row">'+window.cvToday.rowParts(g,{owner:teamOwner,chance:gameWinChance})+'</div>':'')+
         side(g.away,ao,g.awayScore,"away",scores)+
         side(g.home,ho,g.homeScore,"home",scores)+
@@ -1417,6 +1418,7 @@
     window.cvProfiles?.update();
     window.cvDailyBrief?.render({rows,games,recent,tomorrow:cache.tomorrow,records:cache.records,demo});
     window.cvToday?.render({rows,games,recent,tomorrow:cache.tomorrow||[],chance:gameWinChance,demo});
+    window.cvWeekly?.render();
     window.cvCompetitionTicker=competitionTickerItems(rows,games,recent,demo);
     if(document.querySelector(".screen.active")?.id==="competitionScreen")setTicker(window.cvCompetitionTicker,"COMP BOARD");
   }
@@ -1575,6 +1577,7 @@
     finishOdds,
     seasonResults,
     nextGames,
+    history:()=>seasonMemoryRaw,
     recentGames:()=>cache.recent||[],
     todayGames:()=>cache.games||[],
     competitionTidbits,

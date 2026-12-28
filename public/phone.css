@@ -10,9 +10,16 @@
 #competitionRace .comp-race-title span{font-size:.6em}
 .comp-team-chip b i{font-style:normal}
 
+:root{--safe-bottom:env(safe-area-inset-bottom,0px)}
+/* Keep everything clear of the camera notch when the phone is on its side. */
+body{padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+
 @media(max-width:820px){
   /* These screens have their menu at the top, so there is no second one at the
-     bottom and the ticker sits on the bottom edge. */
+     bottom and the ticker sits on the bottom edge. On iPhones without a home
+     button the ticker's own background runs down behind the home bar, and its
+     words stay above it. */
+  body[data-screen] #broadcastTicker.broadcast-ticker{box-sizing:border-box!important;bottom:0!important;height:calc(40px + var(--safe-bottom))!important;padding-bottom:var(--safe-bottom)!important}
   body:is([data-screen="competitionScreen"],[data-screen="statsForNerdsScreen"],[data-screen="draftBoardScreen"],[data-screen="teamsHubScreen"],[data-screen="tradeScreen"],[data-screen="ownerPortfolioScreen"],[data-screen="nblHubScreen"]){--phone-nav-height:env(safe-area-inset-bottom)}
   body:is([data-screen="competitionScreen"],[data-screen="statsForNerdsScreen"],[data-screen="draftBoardScreen"],[data-screen="teamsHubScreen"],[data-screen="tradeScreen"],[data-screen="ownerPortfolioScreen"],[data-screen="nblHubScreen"]) .mobile-nav{display:none!important}
   body:is([data-screen="competitionScreen"],[data-screen="statsForNerdsScreen"],[data-screen="draftBoardScreen"],[data-screen="teamsHubScreen"],[data-screen="tradeScreen"],[data-screen="ownerPortfolioScreen"],[data-screen="nblHubScreen"]) .competition-hub-tabs{position:sticky!important;top:0;z-index:150;display:flex!important;flex-wrap:nowrap!important;overflow-x:auto!important;scrollbar-width:none;background:#02070f}
@@ -107,7 +114,7 @@
   body[data-screen] #competitionScreen #competitionGames .comp-game-main>.game-youtube-highlights{grid-area:1/2;align-self:end;justify-self:end;display:grid;place-items:center;width:82px;min-height:44px;margin:0 8px 7px 0;padding:0;border:1px solid #744354;border-radius:8px}
   #competitionGames .comp-game-main>.game-youtube-highlights>*{display:none}
   #competitionGames .comp-game-main>.game-youtube-highlights::before{content:"Find video";font:700 13px/1 Arial,sans-serif}
-  #competitionGames .comp-game-main>.game-youtube-highlights.is-ready::before{content:"▶ Watch"}
+  #competitionGames .comp-game-main>.game-youtube-highlights.is-ready::before{content:"► Watch"}
 
   /* Full table */
   body[data-screen] #competitionScreen .comp-player-card{margin:0!important;padding:0!important}
