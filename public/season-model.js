@@ -162,5 +162,26 @@
     return [...wins].map(w=>w/DRAWS*100);
   }
 
-  window.cvModel={teams,squad,gameChance,titleOdds,GAMES};
+  // How often each owner finishes in each place (percentages, first place first),
+  // and the final win rate that takes the title half the time. Same draws as titleOdds.
+  function finishOdds(owners){
+    const n=owners.length,places=owners.map(()=>new Array(n).fill(0)),best=new Float64Array(DRAWS);
+    if(!n)return {places,mark:null};
+    const mean=owners.map(o=>o.expected/(o.games||1)),sd=owners.map(o=>Math.sqrt(Math.max(0,o.variance))/(o.games||1));
+    const draws=owners.map((_,i)=>column(i)),order=owners.map((_,i)=>i),rate=new Float64Array(n);
+    for(let k=0;k<DRAWS;k++){
+      for(let i=0;i<n;i++)rate[i]=mean[i]+sd[i]*draws[i][k];
+      order.sort((a,b)=>rate[b]-rate[a]||a-b);
+      for(let p=0;p<n;){ // owners dead level share the places between them
+        let q=p+1;while(q<n&&rate[order[p]]-rate[order[q]]<=1e-9)q++;
+        for(let a=p;a<q;a++)for(let b=p;b<q;b++)places[order[a]][b]+=1/(q-p);
+        p=q;
+      }
+      best[k]=rate[order[0]];
+    }
+    best.sort();
+    return {places:places.map(row=>row.map(c=>c/DRAWS*100)),mark:(best[DRAWS/2-1]+best[DRAWS/2])/2};
+  }
+
+  window.cvModel={teams,squad,gameChance,titleOdds,finishOdds,GAMES,fixtures:SEASON};
 })();

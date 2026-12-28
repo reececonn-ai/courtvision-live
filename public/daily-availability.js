@@ -21,21 +21,29 @@
     if(summaries.size>40)summaries.delete(summaries.keys().next().value);
     try{return await item.promise}catch(e){summaries.delete(id);throw e}
   }
-  function projected(name){
-    if(typeof projectedStarters!=="function")return "";
-    const players=projectedStarters(name,state.liveRosters?.[name]||[]);
-    if(!players.length)return '<p>Starting five not confirmed.</p>';
-    const source=typeof starterSourceLabel==="function"?starterSourceLabel(players,name):"Cached projection";
-    return '<p class="availability-note">Projected only · '+esc(source)+'. Not today’s confirmed lineup.</p><ul>'+players.map(p=>'<li>'+esc(p.name)+(p.slot?' <small>'+esc(p.slot)+'</small>':'')+'</li>').join("")+'</ul>';
-  }
-  function lineupTeam(data,name,status,historical){
+  function startersIn(data,name){
     const entry=(data?.boxscore?.players||[]).find(x=>teamName(x.team)===name);
     const rows=entry?.statistics?.flatMap(group=>group.athletes||[])||[];
-    const starters=[...new Map(rows.filter(p=>p.starter===true).map(p=>[p.athlete?.id||p.athlete?.displayName,p])).values()];
+    return [...new Map(rows.filter(p=>p.starter===true).map(p=>[p.athlete?.id||p.athlete?.displayName,p])).values()];
+  }
+  // Lineups come out just before tip-off. Until then the last five that started is the honest guide.
+  async function lastFive(name,before,load){
+    const last=(window.cvCompetition?.recentGames?.()||[]).filter(x=>x.status==="FINAL"&&(x.home===name||x.away===name)&&/^\d+$/.test(String(x.id))&&new Date(x.date)<new Date(before)).sort((a,b)=>new Date(b.date)-new Date(a.date))[0];
+    if(!last)return null;
+    try{const five=startersIn(await load(last),name);return five.length===5?{five,last}:null}catch(e){return null}
+  }
+  function expected(name,found,injured){
+    if(!found)return '<p class="availability-note">Not announced yet.</p>';
+    const against=found.last.home===name?found.last.away:found.last.home,when=new Date(found.last.date).toLocaleDateString("en-AU",{timeZone:"Australia/Sydney",day:"numeric",month:"short"});
+    const status=p=>(injured||[]).find(x=>(x.athlete?.id&&String(x.athlete.id)===String(p.athlete?.id))||(x.athlete?.displayName||x.player)===p.athlete?.displayName)?.status;
+    return '<p class="availability-note">Not announced yet. Started last game, '+esc(when)+' v '+esc(against)+':</p><ul>'+found.five.map(p=>'<li>'+esc(p.athlete?.displayName||"Player")+(status(p)?' <strong class="availability-status">'+esc(status(p))+'</strong>':'')+'</li>').join("")+'</ul>';
+  }
+  function lineupTeam(data,name,status,historical,found,injured){
+    const starters=startersIn(data,name);
     const confirmed=["IN","FINAL"].includes(status)&&starters.length===5;
     return '<section><h4>'+esc(name)+' <small>· '+esc(owner(name))+'</small></h4>'+
       (confirmed?'<p class="availability-confirmed">'+(status==="FINAL"?'Starting five · final box score':'Confirmed starters · game box score')+'</p><ul>'+starters.map(p=>'<li>'+esc(p.athlete?.displayName||"Player")+'</li>').join("")+'</ul>':
-        historical?'<p>Historical starting five unavailable.</p>':projected(name))+'</section>';
+        historical?'<p>Historical starting five unavailable.</p>':expected(name,found,injured))+'</section>';
   }
 
   function injuryTeam(data,name){
@@ -75,12 +83,13 @@
     const historical=key<today,days=Math.round((Date.parse(key+"T12:00:00Z")-Date.parse(today+"T12:00:00Z"))/86400000);
     if(["POSTPONED","CANCELLED"].includes(g.status)){panel.innerHTML='<p class="availability-note">'+esc(g.status)+' · no confirmed lineup for this scheduled game.</p>';return}
     panel.innerHTML='<p class="availability-note">Loading starting fives and availability…</p>';
-    const results=await Promise.allSettled([summaryProvider?summaryProvider(g):summary(g.id),days>=0&&days<=1?injuries():Promise.resolve(null)]);
+    const load=x=>summaryProvider?summaryProvider(x):summary(x.id),past=name=>historical?null:lastFive(name,g.date,load);
+    const results=await Promise.allSettled([load(g),days>=0&&days<=1?injuries():Promise.resolve(null),past(g.away),past(g.home)]);
     if(!panel.isConnected)return;
     const data=results[0].status==="fulfilled"?results[0].value:null,current=results[1].status==="fulfilled"?results[1].value:null;
-    let html='<h4 class="game-lineup-heading">Starting lineups</h4><div class="availability-lineup">'+lineupTeam(data,g.away,g.status,historical||g.status==="FINAL")+lineupTeam(data,g.home,g.status,historical||g.status==="FINAL")+'</div><h4 class="game-lineup-heading">Who’s out / availability</h4>';
     const gameSpecific=[g.away,g.home].some(name=>injuryTeam(data,name)!==null);
-    const source=gameSpecific?data:current;
+    const source=gameSpecific?data:current,five=(name,i)=>lineupTeam(data,name,g.status,historical||g.status==="FINAL",results[i].value,injuryTeam(source,name));
+    let html='<h4 class="game-lineup-heading">Starting lineups</h4><div class="availability-lineup">'+five(g.away,2)+five(g.home,3)+'</div><h4 class="game-lineup-heading">Who’s out / availability</h4>';
     if(source&&Array.isArray(source.injuries)){
       html+='<p class="availability-note">'+(gameSpecific?'ESPN game injury report':'Latest ESPN injury report · '+(days===0?'today’s slate':'current statuses, not confirmed for tomorrow'))+' · checked '+esc(dateText(Date.now()))+'</p><div class="game-availability-columns">'+[g.away,g.home].map(name=>injuryList(name,injuryTeam(source,name))).join("")+'</div>';
     }else html+='<p class="availability-note">'+(historical?'Historical injury reports unavailable.':days>1?'Game-day injury reports are not published this far ahead.':'Injury report temporarily unavailable. No availability assumptions made.')+'</p>';

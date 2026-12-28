@@ -269,7 +269,7 @@ jobs:
               nerd={
                 "screen":rect("#statsForNerdsScreen"),
                 "ticker":rect("#broadcastTicker"),
-                "owners":js("return document.querySelectorAll('#nerdStudio .ns-power-card').length")
+                "owners":js("return document.querySelectorAll('#nerdStudio .nx-title li').length")
               }
               print("NERD",json.dumps(nerd,sort_keys=True))
               shot("nerds-"+label)
