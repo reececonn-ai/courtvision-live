@@ -79,3 +79,9 @@ Next milestone:
 - retain a local emergency backup on the commissioner laptop
 - optimize the commissioner UI for a 1080p laptop
 - keep the spectator UI extremely readable on laptops and phones
+
+## Before a release
+
+1. Raise the `?v=` number in `public/index.html` for every file that changed.
+2. Run `npm run stamp`. It updates `public/version.txt`, which is how open phones know to reload themselves.
+3. Run `npm test`.

@@ -39,6 +39,8 @@ jobs:
           node --check public/league-data.js
           node --check public/nba-insights.js
           node --check public/nba-news.js
+          node --check public/profiles.js
+          node --check public/app-update.js
 
       - name: Run tests
         run: npm test

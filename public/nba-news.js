@@ -20,29 +20,8 @@
     }).catch(()=>{last=0;return articles}).finally(()=>{loading=null});
     return loading;
   }
-  function card(a){
-    const type=/INJURY|ROSTER/.test(a.category||"")?a.category:"NBA NEWS";
-    const date=a.published?new Date(a.published):null;
-    const stamp=date&&!isNaN(+date)?date.toLocaleDateString("en-AU",{day:"numeric",month:"short"}):"";
-    return '<a class="cv-news-item" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'"><span class="cv-news-tag">'+esc(type)+'</span><strong>'+esc(a.headline)+'</strong><small>'+esc(sourceName(a.url))+(stamp?" · "+esc(stamp):"")+' · READ ORIGINAL ↗</small></a>';
-  }
-
-  async function team(){
-    const el=document.getElementById("cvTeamNews");if(!el)return;
-    const name=document.getElementById("mastheadName")?.textContent?.trim()||"";
-    if(!document.body.classList.contains("teams-profile-view")||!name){el.innerHTML="";return}
-    const list=await getNews();
-    if(!document.body.classList.contains("teams-profile-view"))return;
-    const teamWords=name.replace(/^(Los Angeles|New York|Golden State|New Orleans|Oklahoma City|Portland|San Antonio|Salt Lake City)\s+/i,"").split(/\s+/);
-    const nickname=teamWords[teamWords.length-1]||"";
-    const matches=list.filter(a=>(a.headline+" "+(a.summary||"")).toLowerCase().includes(name.toLowerCase())||(nickname.length>3&&(a.headline+" "+(a.summary||"")).toLowerCase().includes(nickname.toLowerCase()))).slice(0,3);
-    el.innerHTML='<div class="comp-section-head"><div><span class="comp-section-kicker">NBA WIRE</span><strong>TEAM NEWS & AVAILABILITY</strong></div></div>'+(matches.length?matches.map(card).join(""):'<p class="cv-news-status">No current team-specific headlines in the feed. Injuries are not confirmed unless linked to a dated report.</p>');
-  }
-  const original=window.openTeamFromHub;
-  if(typeof original==="function")window.openTeamFromHub=function(name){original(name);queueMicrotask(team)};
   const originalRefresh=window.refreshCompetitionBoard;
   if(typeof originalRefresh==="function")window.refreshCompetitionBoard=function(force){const result=originalRefresh(force);if(force)last=0;return result};
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()-last>TTL)team()});
   const NICKNAMES={"76ers":"76ers|Sixers","Cavaliers":"Cavaliers|Cavs","Mavericks":"Mavericks|Mavs","Timberwolves":"Timberwolves|Wolves","Blazers":"Blazers"};
   const nickname=name=>name.split(" ").at(-1);
   const mentions=(text,name)=>new RegExp("\\b(?:"+(NICKNAMES[nickname(name)]||nickname(name))+")\\b").test(text);
