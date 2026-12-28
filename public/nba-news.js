@@ -4,7 +4,7 @@
   const TTL=5*60*1000;
   let articles=[],last=0,loading=null;
   const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const sourceName=url=>/^https:\/\/(www\.)?espn\.com\/nba\/story\//i.test(url||'')?'ESPN':/^https:\/\/www\.cbssports\.com\/nba\/news\//i.test(url||'')?'CBS Sports':null;
+  const sourceName=url=>/^https:\/\/(www\.)?espn\.com\/nba\/story\//i.test(url||'')?'ESPN':/^https:\/\/www\.cbssports\.com\/nba\/news\//i.test(url||'')?'CBS Sports':/^https:\/\/basketball\.realgm\.com\/wiretap\/\d+\//i.test(url||'')?'RealGM':null;
   const clean=a=>a&&typeof a.headline==="string"&&sourceName(a.url);
   function getNews(){
     if(Date.now()-last<TTL)return Promise.resolve(articles);
@@ -46,20 +46,23 @@
   // The teams a story is about. An opponent ("vs. Magic", "Hawks matchup") is not one of them.
   function relatedTeams(a){
     if(typeof TEAM_DATA==="undefined")return [];
-    const headline=String(a.headline||"").replace(/\b(?:vs\.?|versus|against|at|facing|loss to|win over|return to)\s+(?:the\s+)?(?:[A-Z0-9][\w']*\s?)+/g," ").replace(/\b(?:Trail )?[A-Z0-9][\w']*\s+(?:matchup|game|clash|contest|rematch|opener)\b/g," ");
+    const headline=String(a.headline||"").replace(/\b(?:[Vv]s\.?|[Vv]ersus|[Aa]gainst|[Aa]t|[Ff]acing|[Ll]oss [Tt]o|[Ww]in [Oo]ver|[Rr]eturn [Tt]o)\s+(?:[Tt]he\s+)?(?:[A-Z0-9][\w']*\s?)+/g," ").replace(/\b(?:Trail )?[A-Z0-9][\w']*\s+(?:matchup|game|clash|contest|rematch|opener)\b/g," ");
     const tags=a.teams||[],index=t=>tags.findIndex(tag=>tag.name?.toLowerCase()===t[0].toLowerCase()||(tag.id&&typeof espnTeamId==="function"&&String(espnTeamId(t[0]))===tag.id));
     const named=TEAM_DATA.filter(t=>mentions(headline,t[0])).sort((x,y)=>headline.search(nickname(x[0]))-headline.search(nickname(y[0])));
     const tagged=TEAM_DATA.filter(t=>index(t)>=0).sort((x,y)=>index(x)-index(y));
     if(named.length)return named.length<=3?named:[];
-    return tagged.length<=3?tagged.slice(0,1):[];
+    if(tagged.length)return tagged.length<=3?tagged.slice(0,1):[];
+    // Some reports name only the player. The injury list knows who they play for.
+    const club=window.cvLeagueData?.teamOfPlayer(headline);
+    return TEAM_DATA.filter(t=>t[0]===club);
   }
   // Only real events get a label. Opinion, quotes, previews, recaps and fantasy tips return null.
   function newsKind(a){
     const h=String(a.headline||"");
-    if(/fantasy|betting|\bbets?\b|\bodds\b|mock|rankings?\b|ranking |grad(?:e|es|ing)\b|predict|expert picks|trade ideas|trade targets|winners and losers|highlights|\bbest\b|\bworst\b|gift|\bwhy\b|\bwhat\b|\bhow\b|\bwhich\b|reasons|report card|power \w+|buzz:|rumou?rs:|\breflects?\b|\bresponds?\b|\bresponse\b|\bexplains?\b|\btalks (?:up|about)\b|\bsays?\b|\btells?\b|look(?:s|ing)? back|:\s*['"‘“]/i.test(h))return null;
+    if(/fantasy|betting|\bbets?\b|\bodds\b|mock|rankings?\b|ranking |grad(?:e|es|ing)\b|predict|expert picks|trade ideas|trade targets|winners and losers|highlights|\bbest\b|\bworst\b|gift|\bwhy\b|\bwhat\b|\bhow\b|\bwhich\b|reasons|report card|power \w+|buzz:|rumou?rs:|\breflects?\b|\bresponds?\b|\bresponse\b|\bexplains?\b|\btalks (?:up|about)\b|\bsays?\b|\btells?\b|\bhop(?:es|ing) (?:for|to)\b|\bto play (?:some|more)\b|look(?:s|ing)? back|:\s*['"‘“]/i.test(h))return null;
     if(/\bsuspen(?:d|ds|ded|sion)\b|\bbanned\b/i.test(h))return "SUSPENSION";
-    if(/trade request|requests? (?:a )?trade|trade talks|in talks|exploring|interested in|interest in|could be traded|on the trade block|rumou?r/i.test(h))return "RUMOUR";
-    if(/\breturn(?:s|ed|ing)? (?:to|from|for|vs|against|tonight)\b(?! (?:L\.?A|home|court))|\bin return from\b|cleared to (?:play|return)|activated|upgraded to|(?:will|to|set to|expected to) (?:return|play|make (?:his )?(?:season )?debut)\b|season debut|back in (?:the )?lineup/i.test(h)&&!/\bnot (?:expected|cleared|ready)|won't|\bno (?:timetable|return)/i.test(h))return "BACK IN ACTION";
+    if(/trade request|requests? (?:a )?trade|trade talks|in talks|\bexplor(?:es?|ed|ing)\b|interested in|interest in|could be traded|on the trade block|rumou?r/i.test(h))return "RUMOUR";
+    if(/\breturn(?:s|ed|ing)? (?:to|from|for|vs|against|tonight)\b(?! (?:L\.?A|home|court))|\bin return from\b|cleared to (?:play|return)|activated|upgraded to|\breturning on\b|(?:will|to|set to|expected to) (?:return|play(?! (?:some|more|at|as|with|alongside|center|guard|forward)\b)|make (?:his )?(?:season )?debut)\b|season debut|back in (?:the )?lineup/i.test(h)&&!/\bnot (?:expected|cleared|ready)|won't|\bno (?:timetable|return)/i.test(h))return "BACK IN ACTION";
     if(/injur|fractur|\btorn\b|\btear\b|sprain|strain|surgery|concussion|rul(?:e|es|ed|ing) out|\b(?:is |remains |listed )?out (?:for|at least|indefinitely|tonight|vs\.?|against|with)|(?:to|will|could|may|expected to) miss\b|\bmiss(?:es|ing)? (?:time|\w+ (?:games?|weeks?|months?))|sit(?:s|ting)? out|sidelined|questionable|doubtful|won't play|will not play|day-to-day|exits?\b|leaves game|stretcher|helped off/i.test(h))return "INJURY";
     if(/\btrade(?:s|d)?\b|\bacquir(?:e|es|ed)\b/i.test(h)&&!/\bdeadline\b/i.test(h))return "TRADE";
     if(/\b(?:signs?|signed|re-signs?|waives?|waived|released?|releases|claims?|claimed)\b|agree(?:s|d)? to|extension|buyout/i.test(h))return "ROSTER MOVE";

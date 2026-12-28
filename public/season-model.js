@@ -12,8 +12,8 @@
 
    Tested on 10 past NBA seasons (300 team-seasons) with 600 pretend leagues.
    About 38% into a season:       old model        this model
-     favourite's stated chance    @@A@@
-     error score, lower is better @@B@@
+     favourite: said and won      71% / 56%        63% / 61%
+     error score, lower is better 1.237            0.989
      winners picked, single game  63.9%            66.3%                       */
 (() => {
   const GAMES=82;

@@ -23,6 +23,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check src/worker.js
+          node --check src/nba-feeds.js
           node --check public/shared.js
           node --check public/stage.js
           node --check public/app.js
@@ -33,6 +34,8 @@ jobs:
           node --check public/nerd-studio.js
           node --check public/season-model.js
           node --check public/daily-brief.js
+          node --check public/league-data.js
+          node --check public/nba-insights.js
           node --check public/nba-news.js
 
       - name: Run tests

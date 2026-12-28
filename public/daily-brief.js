@@ -94,7 +94,9 @@
     const plays=(data?.plays||data?.scoringPlays||[]).filter(p=>p?.homeScore!=null&&p?.awayScore!=null&&Number(p.period?.number)>0);
     const whole=plays.some(p=>Number(p.period.number)===1)&&plays.some(p=>Number(p.period.number)>=4);
     const deficit=Math.max(0,half===null?0:-half,...(whole?plays.map(p=>-sign*(Number(p.homeScore)-Number(p.awayScore))):[]));
-    const chance=forecast?.[g.home]&&forecast?.[g.away]?cvModel.gameChance(forecast[g.home],forecast[g.away]):null,p=chance===null?null:home?chance:1-chance;
+    const ours=forecast?.[g.home]&&forecast?.[g.away]?cvModel.gameChance(forecast[g.home],forecast[g.away]):null;
+    // ESPN's chance was set before tip-off, so it knew who was out.
+    const chance=ours===null?null:window.cvLeagueData?.homeChance(g.id,ours)??ours,p=chance===null?null:home?chance:1-chance;
     const line="Beat the "+short(loser)+" "+ws+"–"+ls+" "+dayName(dayKey(g.date),now),teams=[winner,loser];
     if(p!==null&&p<=.33)return {tag:"UPSET",title:winner,copy:line+", with only about a "+Math.round(p*100)+"% chance going in.",teams,score:58+(.33-p)*120};
     if(deficit>=15)return {tag:"COMEBACK",title:winner,copy:line+", after trailing by "+deficit+".",teams,score:52+Math.min(15,deficit-15)};
@@ -114,11 +116,17 @@
     const hot=top(t=>t.formN>=10?t.form/t.formN:NaN,t=>t.form/t.formN>=.8);if(hot)add("RED HOT",hot,hot.form+"–"+(hot.formN-hot.form)+" in its last "+hot.formN+" games.");
     const over=top(t=>t.delta,t=>t.delta>=1);if(over)add("BEATING THE TIPS",over,over.delta.toFixed(1)+" more wins than tipped by this stage of the season.");
     const cold=top(t=>t.formN>=10?-t.form/t.formN:NaN,t=>t.form/t.formN<=.2);if(cold)add("ICE COLD",cold,cold.form+"–"+(cold.formN-cold.form)+" in its last "+cold.formN+" games.");
-    const attack=top(t=>t.pf);if(attack)add("BEST ATTACK",attack,attack.pf.toFixed(1)+" points a game, the most of any team.");
+    // Points per 100 possessions when we have them: fast teams score more simply by playing faster.
+    const extra=window.cvLeagueData,rate=(t,key)=>extra?.rankOf(t.name,key)?.value??NaN,rated=teams.every(t=>Number.isFinite(rate(t,"attack")));
+    const attack=top(t=>rated?rate(t,"attack"):t.pf);if(attack)add("BEST ATTACK",attack,rated?rate(attack,"attack").toFixed(1)+" points per 100 possessions, the most of any team.":attack.pf.toFixed(1)+" points a game, the most of any team.");
     const luck=teams.map(t=>({t,luck:lab.luckGap(t)})).filter(x=>x.luck),lucky=[...luck].sort((a,b)=>b.luck.gap-a.luck.gap)[0],stiff=[...luck].sort((a,b)=>a.luck.gap-b.luck.gap)[0];
     if(lucky?.luck.gap>=3)add("LIVING DANGEROUSLY",lucky.t,lucky.t.w+"–"+lucky.t.l+", but its scoring usually earns about "+lucky.luck.earned.toFixed(0)+" wins. Expect it to cool off.");
     const under=top(t=>-t.delta,t=>t.delta<=-1);if(under)add("BELOW THE TIPS",under,Math.abs(under.delta).toFixed(1)+" fewer wins than tipped by this stage of the season.");
-    const defence=top(t=>-t.pa);if(defence)add("BEST DEFENCE",defence,defence.pa.toFixed(1)+" points allowed a game, the fewest of any team.");
+    const defence=top(t=>rated?-rate(t,"defence"):-t.pa);if(defence)add("BEST DEFENCE",defence,rated?rate(defence,"defence").toFixed(1)+" points allowed per 100 possessions, the fewest of any team.":defence.pa.toFixed(1)+" points allowed a game, the fewest of any team.");
+    const hurt=rows.map(r=>({r,m:extra?.missing(r.teams.map(t=>t.name))})).filter(x=>x.m?.regulars.length>=2).sort((a,b)=>b.m.points-a.m.points)[0];
+    if(hurt){const {regulars,points}=hurt.m,last=p=>p.name.replace(/\s+(?:Jr\.?|Sr\.?|II|III|IV)$/,"").split(" ").at(-1);
+      pool.push({tag:"MISSING STARS",title:list(regulars.slice(0,2).map(last).concat(regulars.length>2?[regulars.length-2+" more"]:[])),copy:hurt.r.name+" has the most scoring on the injury list: "+regulars.length+" regular players who average "+points.toFixed(0)+" points a game between them.",
+        teams:[...new Set(regulars.map(p=>p.team))].slice(0,2),owner:hurt.r.name,score:20})}
     if(stiff?.luck.gap<=-3)add("BETTER THAN IT LOOKS",stiff.t,stiff.t.w+"–"+stiff.t.l+", but its scoring usually earns about "+stiff.luck.earned.toFixed(0)+" wins. Expect more wins to come.");
     return pool.length?pool[Math.floor(Date.parse(dayKey(now))/DAY)%pool.length]:null;
   }
@@ -153,7 +161,7 @@
     const all=mergeGames(recent,tomorrow||[],games),forecast=records?window.cvCompetition?.forecast(records):null;
     const last=all.filter(isFinal).at(-1),latest=last&&now-new Date(last.date)<2*DAY?all.filter(g=>isFinal(g)&&dayKey(g.date)===dayKey(last.date)):[];
     const story=latest.map(g=>gameStory(g,summaries.get(String(g.id)),forecast,now)).filter(Boolean).sort((a,b)=>b.score-a.score)[0];
-    if(story)story.owner=ownerOf(rows,story.title)?.name;
+    if(story){story.owner=ownerOf(rows,story.title)?.name;story.game=latest.find(g=>story.teams.includes(g.home)&&story.teams.includes(g.away))}
     return [resultsItem(rows,all,now),demo?null:raceItem(rows,snapshots,now),...(demo?[]:newsItems(rows,articles,all,now)),story,watchItem(rows,all,forecast,now),statOfTheDay(rows,recent,now)]
       .filter(Boolean).sort((a,b)=>b.score-a.score).slice(0,MOST);
   }
@@ -163,16 +171,18 @@
     const label=COLOURS.find(([test])=>test.test(item.tag))?.[1]||"#63c8ff";
     const clubs=[...new Set(item.teams)].map(n=>typeof teamByName==="function"?teamByName(n):null).filter(Boolean).slice(0,2);
     const logos=clubs.map(t=>'<img src="'+esc(logoUrl(t[1]))+'" alt="'+esc(t[0])+'" loading="lazy" onerror="this.hidden=true">').join("");
-    const stamp=item.report?new Date(item.report.published).toLocaleString("en-AU",{timeZone:SYDNEY,weekday:"short",hour:"numeric",minute:"2-digit"}):"";
+    const watch=item.game?window.cvLeagueData?.videoFor(item.game):null,stamp=item.report?new Date(item.report.published).toLocaleString("en-AU",{timeZone:SYDNEY,weekday:"short",hour:"numeric",minute:"2-digit"}):"";
     return '<article class="cv-digest-card" style="--digest-accent:'+esc(clubs.length===1?clubs[0][2]:label)+';--digest-label:'+label+'"><div class="cv-digest-top"><small>'+esc(item.tag+(item.owner?" · "+item.owner:""))+'</small>'+(logos?'<div class="cv-digest-logos">'+logos+'</div>':'')+'</div><strong>'+esc(item.title)+'</strong><p>'+esc(item.copy)+'</p>'+
-      (item.report?'<a class="cv-digest-source" href="'+esc(item.report.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.report.source)+' · '+esc(stamp)+' · Read report ↗</a>':'')+'</article>';
+      (item.report?'<a class="cv-digest-source" href="'+esc(item.report.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.report.source)+' · '+esc(stamp)+' · Read report ↗</a>':'')+(watch?'<a class="cv-digest-source" href="'+esc(watch)+'" target="_blank" rel="noopener noreferrer">▶ Watch the highlights</a>':'')+'</article>';
   }
 
   let context=null,articles=[],newsAt=0,loadingGames=false;const summaries=new Map();
   async function refreshNews(){
     if(!window.cvNews||Date.now()-newsAt<300000)return;
     newsAt=Date.now();
-    try{articles=await window.cvNews.getNews()}catch(_){return}
+    const extra=window.cvLeagueData;
+    // The injury list tells us which team a player named in a headline is on.
+    await Promise.allSettled([window.cvNews.getNews().then(list=>{articles=list}),extra?.loadOut(),extra?.loadLeague(),extra?.loadHighlights()]);
     draw();
   }
   // Play-by-play is only needed to find comebacks in close games: three at most.

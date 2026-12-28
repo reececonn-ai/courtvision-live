@@ -831,7 +831,9 @@
       const games=t.w+t.l,pct=games?t.w/games*100:0,owned=t.ownerW+t.ownerL;
       return '<button type="button" class="owner-team-card" style="'+teamStyle(t.name)+'" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')"><img src="'+teamLogo(t.name)+'" alt=""><div><small>'+esc(shortTeam(t.name))+'</small><strong>'+t.w+"–"+t.l+'</strong><span>'+pct.toFixed(1)+'% NBA win rate</span></div><div class="owner-team-owned"><b>'+t.ownerW+"–"+t.ownerL+'</b><small>'+ (owned?"SINCE OWNED":"NO RESULTS YET")+'</small></div></button>';
     }).join("");
-    const teamNames=new Set(row.teams.map(t=>t.name));
+    const teamNames=new Set(row.teams.map(t=>t.name)),outBox=$("ownerPortfolioOutBox"),outEl=$("ownerPortfolioOut");
+    if(outBox)outBox.hidden=true;
+    if(outEl&&!isTestDraft())window.cvLeagueData?.fill(outEl,window.cvLeagueData.loadOut,()=>{const html=ownerPortfolioName===row.name?window.cvLeagueData.ownerOut([...teamNames]):"";if(html&&outBox)outBox.hidden=false;return html});
     const recent=(cache.recent||[]).filter(g=>g.status==="FINAL"&&(teamNames.has(g.home)||teamNames.has(g.away))).sort((a,b)=>b.date-a.date).slice(0,8);
     const results=$("ownerPortfolioResults");if(results)results.innerHTML=recent.length?recent.map(portfolioGameLine).join(""):'<div class="portfolio-empty">No completed games yet.</div>';
     const schedule=$("ownerPortfolioSchedule"),saved=ownerPortfolioSchedules.get(row.name);
@@ -1012,7 +1014,8 @@
     if(!["SCHEDULED","IN"].includes(g.status))return null;
     const model=forecast(cache.records);
     if(!model[g.home]||!model[g.away]||winLineFor(g.home)===null||winLineFor(g.away)===null)return null;
-    const home=Math.max(1,Math.min(99,Math.round(cvModel.gameChance(model[g.home],model[g.away])*100)));
+    const ours=cvModel.gameChance(model[g.home],model[g.away]),mixed=g.sample?ours:window.cvLeagueData?.homeChance(g.id,ours)??ours;
+    const home=Math.max(1,Math.min(99,Math.round(mixed*100)));
     return {home,away:100-home};
   }
 
@@ -1021,8 +1024,31 @@
     if(g.status!=="FINAL"||g.sample||String(g.id).startsWith("demo-"))return "";
     const date=new Date(g.date);if(!Number.isFinite(date.getTime()))return "";
     const gameDay=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"long",day:"numeric"}).format(date);
+    const video=window.cvLeagueData?.videoFor(g),about=' data-highlights="'+esc([g.away,g.home,date.toISOString()].join("|"))+'"';
+    if(video)return '<a class="game-youtube-highlights is-ready"'+about+' href="'+video+'" target="_blank" rel="noopener noreferrer" aria-label="Watch the NBA’s highlights of '+esc(g.away)+' vs '+esc(g.home)+'"><span>▶ Watch highlights</span><small>NBA on YouTube</small></a>';
     const query="NBA "+g.away+" vs "+g.home+" full game highlights "+gameDay;
-    return '<a class="game-youtube-highlights" href="https://www.youtube.com/results?search_query='+encodeURIComponent(query)+'" target="_blank" rel="noopener noreferrer" aria-label="Search YouTube highlights for '+esc(g.away)+' vs '+esc(g.home)+' on '+esc(gameDay)+'"><span>YouTube highlights ↗</span><small>Search this game · videos may appear after final</small></a>';
+    return '<a class="game-youtube-highlights"'+about+' href="https://www.youtube.com/results?search_query='+encodeURIComponent(query)+'" target="_blank" rel="noopener noreferrer" aria-label="Search YouTube highlights for '+esc(g.away)+' vs '+esc(g.home)+' on '+esc(gameDay)+'"><span>YouTube highlights ↗</span><small>Search this game · videos may appear after final</small></a>';
+  }
+
+  // Swap search links for the real videos once the list has loaded, wherever they are on the page.
+  function readyHighlights(){
+    void window.cvLeagueData?.loadHighlights().then(()=>{
+      document.querySelectorAll(".game-youtube-highlights[data-highlights]:not(.is-ready)").forEach(link=>{
+        const [away,home,date]=link.dataset.highlights.split("|");
+        if(window.cvLeagueData.videoFor({away,home,date}))link.outerHTML=gameHighlightsLink({away,home,date,status:"FINAL",id:""});
+      });
+      const row=$("competitionWatch");if(row){const html=window.cvLeagueData.watchRow();if(row.innerHTML!==html)row.innerHTML=html;row.hidden=!html}
+    });
+  }
+  function readyChances(el,games){
+    const real=games.filter(g=>!g.sample&&/^\d+$/.test(String(g.id)));
+    if(!window.cvLeagueData||!real.some(g=>["SCHEDULED","IN"].includes(g.status)&&new Date(g.date)-Date.now()<3*86400000))return;
+    void window.cvLeagueData.loadChances(real.map(g=>g.id)).then(changed=>{
+      if(changed)el.querySelectorAll(".comp-game[data-game]").forEach(card=>{
+        const g=games.find(g=>String(g.id)===card.dataset.game),old=card.querySelector(".comp-game-probability");
+        if(g&&old&&["SCHEDULED","IN"].includes(g.status))old.outerHTML=gameWinChanceMarkup(g);
+      });
+    });
   }
 
   function gameWinChanceMarkup(g){
@@ -1134,7 +1160,6 @@
       if(panel.isConnected){
         panel.innerHTML=gameContextMarkup(data,g)+'<section class="game-live-availability" aria-live="polite"></section>'+gameStatsMarkup(data,g);
         if(window.cvAvailability?.renderAbsences)void window.cvAvailability.renderAbsences(panel.querySelector('.game-live-availability'),g,data);
-        window.cvInsights?.bindGames(panel,g);
       }
     }catch(e){
       gameStatsCache.delete(key);
@@ -1229,7 +1254,7 @@
       const ao=teamOwner(g.away),ho=teamOwner(g.home);
       const scores=g.status==="FINAL"||g.status==="IN";
       const status=g.status==="SCHEDULED"?(g.timeTbd?"TIME TBD":timeSydney(g.date)):g.status==="IN"?(g.detail||"LIVE"):g.status==="FINAL"?"FINAL":g.status;
-      return '<article class="comp-game '+g.status.toLowerCase()+'"><div class="comp-game-main">'+
+      return '<article class="comp-game '+g.status.toLowerCase()+'" data-game="'+esc(g.id)+'"><div class="comp-game-main">'+
         side(g.away,ao,g.awayScore,"away",scores)+
         side(g.home,ho,g.homeScore,"home",scores)+
         (status?'<div class="comp-game-state">'+esc(status)+'</div>':'')+
@@ -1239,6 +1264,7 @@
       '</article>';
     }).join("");
     bindGameStats(el,games,records);
+    readyHighlights();readyChances(el,games);
   }
 
   function storyHeadline(x){
