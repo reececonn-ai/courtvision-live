@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>NBA TEAM DRAFT DAY</title>
-<link rel="stylesheet" href="/competition.css?v=comp86">
+<link rel="stylesheet" href="/competition.css?v=comp87">
 <link rel="stylesheet" href="/nbl-hub.css?v=10">
 <style>
 :root{
@@ -4473,6 +4473,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 /* Legacy draft shortcut overlay is permanently retired. */
 .presentation-tools{display:none!important}
 </style>
+<link rel="stylesheet" href="/phone.css?v=1">
 </head>
 <body>
 <div class="noise"></div><div class="scanlines"></div><div class="flash" id="flash"></div>
@@ -4559,7 +4560,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
       <div class="wheel-caption">Drafted and passed teams are removed from the live wheel</div>
     </section>
 
-    <section class="screen reveal" id="revealScreen"><nav class="teams-profile-nav competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="leaveTeamProfile('competition')">COMPETITION</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="leaveTeamProfile('nerds')">STATS FOR NERDS</button><button type="button" class="active" aria-current="page" onclick="leaveTeamProfile('teams')">TEAM STATS</button><button type="button" onclick="leaveTeamProfile('trade')">TRADE</button><button type="button" onclick="leaveTeamProfile('board')">DRAFT BOARD</button></nav>
+    <section class="screen reveal" id="revealScreen"><nav class="teams-profile-nav competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="leaveTeamProfile('competition')">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="leaveTeamProfile('nerds')">STATS FOR NERDS</button><button type="button" class="active" aria-current="page" onclick="leaveTeamProfile('teams')">TEAM STATS</button><button type="button" onclick="leaveTeamProfile('trade')">TRADE</button><button type="button" onclick="leaveTeamProfile('board')">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav>
       <div class="team-bg" id="teamBg"></div>
       <img class="logo-watermark" id="logoWatermark" alt="">
       <div class="light-beam beam1"></div><div class="light-beam beam2"></div>
@@ -4755,7 +4756,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
       <div class="barrel" id="barrelCount">Barrel: 0 teams</div>
     </section>
 
-    <section class="screen draft-board-screen" id="draftBoardScreen"><div class="board-hub-heading"><nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" class="active" aria-current="page" onclick="openDraftBoard()">DRAFT BOARD</button></nav></div>
+    <section class="screen draft-board-screen" id="draftBoardScreen"><div class="board-hub-heading"><nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" class="active" aria-current="page" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav></div>
       <div class="broadcast-top"><span class="live-dot">Draft Board</span><span id="boardTopStatus">League overview</span></div>
       <div class="board-shell">
         <div class="board-head">
@@ -4797,7 +4798,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
     <section class="screen" id="nblHubScreen"><div id="nblHubRoot" style="width:100%"></div></section>
 
     <section class="screen competition-screen" id="competitionScreen">
-      <div class="competition-shell"><nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" class="active" aria-current="page" onclick="openCompetitionBoard()">COMPETITION</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button></nav>
+      <div class="competition-shell"><nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" class="active" aria-current="page" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav>
         <header class="comp-topbar">
           <div class="comp-brand-lockup">
             <div class="comp-eyebrow">COURTVISION DAILY · AUSTRALIA/SYDNEY</div>
@@ -4819,7 +4820,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
           <article class="comp-race-panel">
             <div class="comp-section-head">
               <div><span class="comp-section-kicker">RIGHT NOW</span><strong>THE TITLE RACE</strong></div>
-              <small>LIVE WINNING %</small>
+              <small>SORTED BY WIN %</small>
             </div>
             <div class="comp-race" id="competitionRace">
               <div class="comp-empty">Winning percentages will appear here.</div>
@@ -4877,7 +4878,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 
     <section class="screen owner-portfolio-screen" id="ownerPortfolioScreen">
       <div class="owner-portfolio-shell">
-        <nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button><label class="owner-profile-nav active" aria-current="page"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button></nav>
+        <nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav active" aria-current="page"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav>
         <button type="button" class="owner-portfolio-back" onclick="openCompetitionBoard()"><span aria-hidden="true">←</span><strong>BACK TO COMPETITION BOARD</strong><small>Return to the live race</small></button>
         <header class="owner-portfolio-hero" id="ownerPortfolioHero">
           <div><span class="comp-section-kicker">OWNER PORTFOLIO</span><h2 id="ownerPortfolioName">PORTFOLIO</h2><p id="ownerPortfolioStatus">Loading live competition data…</p></div>
@@ -4903,7 +4904,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 
     <section class="screen trade-screen" id="tradeScreen">
       <div class="competition-shell trade-shell">
-        <nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" class="active" aria-current="page" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button></nav>
+        <nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" class="active" aria-current="page" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav>
         <header class="trade-hero">
           <span class="comp-section-kicker">THE TRADE DESK</span>
           <h2>MAKE YOUR CASE.</h2>
@@ -4922,7 +4923,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 
     <section class="screen teams-hub-screen" id="teamsHubScreen">
   <div class="teams-hub-shell" style="width:100%!important;max-width:none!important;margin:0!important">
-    <nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" class="active" aria-current="page" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button></nav>
+    <nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" class="active" aria-current="page" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav>
     <header class="teams-hub-head"><div class="comp-eyebrow">2026–27 NBA · FRANCHISE DIRECTORY</div><h2>TEAM STATS</h2><p>Rosters, injuries, recent results and upcoming games.</p></header>
     <div class="teams-hub-filter"><label for="teamsHubSearch">FIND A TEAM</label><input id="teamsHubSearch" type="search" placeholder="Search team or owner…" oninput="renderTeamsHub()" autocomplete="off"></div>
     <div id="teamsHubDetail" class="teams-hub-detail" hidden></div>
@@ -4930,7 +4931,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
   </div>
 </section>
 <section class="screen nerd-screen" id="statsForNerdsScreen">
-      <div class="nerd-shell" style="width:100%!important;max-width:none!important;margin:0!important"><nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" class="active" aria-current="page" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button></nav>
+      <div class="nerd-shell" style="width:100%!important;max-width:none!important;margin:0!important"><nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" class="active" aria-current="page" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav>
         <header class="nerd-topbar">
           <div>
             <div class="nerd-eyebrow">COURTVISION DEEP CUTS · VERIFIED FROM COMPETITION DATA</div>
@@ -5660,7 +5661,7 @@ async function runDraftPreflight(){
     const img=new Image(),timer=setTimeout(()=>resolve(),3500);
     img.onload=()=>{clearTimeout(timer);logoOK++;resolve()};
     img.onerror=()=>{clearTimeout(timer);resolve()};
-    img.src=logoUrl(t[1])+"?cvpreflight=1";
+    img.src=logoUrl(t[1])+"&cvpreflight=1";
   })));
   add("LOGOS",logoOK===30?"pass":logoOK>=27?"warn":"fail",logoOK+"/30 team logos loaded · failed images use CourtVision fallback");
   const fail=checks.filter(x=>x.status==="fail").length,warn=checks.filter(x=>x.status==="warn").length;
@@ -5747,7 +5748,8 @@ function persist(){
 }
 function saveState(){persist();renderAll()}
 function teamByName(name){return TEAM_DATA.find(t=>t[0]===name)}
-function logoUrl(abbr){return `https://a.espncdn.com/i/teamlogos/nba/500/${abbr}.png`}
+// ESPN resizes logos on request: about 5 KB each instead of 45 KB.
+function logoUrl(abbr){return `https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/${String(abbr).toLowerCase()}.png&h=160&w=160`}
 function imageFallbackData(label="NBA"){
   const txt=String(label||"NBA").trim().split(/\s+/).map(x=>x[0]||"").join("").slice(0,3).toUpperCase()||"NBA";
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" rx="24" fill="#07111f"/><circle cx="120" cy="120" r="72" fill="#d86b20" stroke="#f5a24d" stroke-width="6"/><path d="M48 120h144M120 48c-26 24-38 48-38 72s12 48 38 72M120 48c26 24 38 48 38 72s-12 48-38 72" fill="none" stroke="#29180f" stroke-width="6"/><text x="120" y="128" text-anchor="middle" font-family="Arial,sans-serif" font-size="30" font-weight="900" fill="#fff">${txt}</text></svg>`;
@@ -7298,9 +7300,9 @@ setTimeout(cvStartSync,80);
 <script src="/nbl-hub.js?v=11"></script>
 <script src="/season-model.js?v=1"></script>
 <script src="/daily-brief.js?v=1"></script>
-<script src="/competition.js?v=comp66"></script>
+<script src="/competition.js?v=comp67"></script>
 <script src="/trades.js?v=3"></script>
-<script src="/nerd-studio.js?v=36"></script>
+<script src="/nerd-studio.js?v=37"></script>
 <script src="/nba-insights.js?v=1"></script>
 <script src="/nba-news.js?v=10" defer></script>
 

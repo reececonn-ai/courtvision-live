@@ -347,19 +347,6 @@
     return records;
   }
 
-  function parseTeamRecord(data,name){
-    const team=data?.team||data;
-    const items=team?.record?.items||team?.records||[];
-    for(const it of items){
-      const s=String(it.summary||it.displayValue||it.name||"");
-      const m=s.match(/(\d+)\s*[-–]\s*(\d+)/);if(m)return {w:+m[1],l:+m[2],source:"ESPN"};
-      const stats=it.stats||[];
-      const get=k=>Number(stats.find(x=>String(x.name||x.abbreviation||"").toLowerCase()===k)?.value);
-      const w=get("wins"),l=get("losses");if(Number.isFinite(w)&&Number.isFinite(l))return {w,l,source:"ESPN"};
-    }
-    return null;
-  }
-
   async function fetchRecords(force=false){
     // Pre-opening ESPN standings can include preseason wins. Projections start at 0-0.
     if(!regularSeasonStarted())return {};
@@ -790,14 +777,6 @@
     return "--team1:"+c.primary+";--team2:"+c.secondary+";";
   }
 
-  function ownerTodayLine(name,games){
-    const d=todaysOwnerResults(games||[])[name];
-    if(!d||!d.games)return "NO FINALS YET TODAY";
-    if(d.w===d.games)return "TODAY · "+d.w+"-"+d.l+" · CLEAN SWEEP";
-    if(d.l===d.games)return "TODAY · "+d.w+"-"+d.l+" · ROUGH ONE";
-    return "TODAY · "+d.w+"-"+d.l;
-  }
-
   let ownerPortfolioName="",ownerPortfolioLoadToken=0;
   const ownerPortfolioSchedules=new Map();
 
@@ -887,9 +866,9 @@
     const leader=rows[0],second=rows[1];
     const pctGap=second?leader.winPct-second.winPct:leader.winPct;
     const teamIcons=leader.teams.map(t=>'<button class="comp-spot-team" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')" title="'+esc(t.name)+'"><img src="'+teamLogo(t.name)+'" alt=""><span>#'+(t.rank||"—")+' · '+t.w+"-"+t.l+'</span></button>').join("");
-    const raceCopy=pctGap>0
-      ?leader.name+" leads the live table by "+pctGap.toFixed(1)+" percentage point"+(Math.abs(pctGap-1)<.05?"":"s")+"."
-      :leader.name+" has the tiebreaking edge on actual wins.";
+    const raceCopy=!second?"":pctGap>.05
+      ?"Ahead of "+second.name+" by "+pctGap.toFixed(1)+" point"+(Math.abs(pctGap-1)<.05?"":"s")+" of win %."
+      :"Level with "+second.name+" on win %, ahead on wins.";
     const leadColor=leader.teams?.[0]?.name?teamStyle(leader.teams[0].name):"";
     el.setAttribute("style",leadColor);
     el.innerHTML='<div class="comp-spotlight-inner">'+
@@ -898,7 +877,7 @@
         '<div class="comp-spotlight-name">'+ownerButton(leader.name,leader.name,"spotlight")+'</div>'+
         '<div class="comp-spotlight-recordline"><div class="comp-spotlight-record">'+leader.w+"-"+leader.l+'</div><span>COMBINED RECORD ACROSS '+leader.teams.length+' TEAMS</span></div>'+
         '<div class="comp-spotlight-teams">'+teamIcons+'</div>'+
-        '<div class="comp-spotlight-copy">'+esc(raceCopy+" Their five teams are currently projected for "+leader.projected.toFixed(1)+" total wins. The chase is live.")+'</div>'+
+        '<div class="comp-spotlight-copy">'+esc(raceCopy+" On track for "+leader.projected.toFixed(0)+" wins, with a "+leader.probability.toFixed(0)+"% chance of the title.")+'</div>'+
       '</div>'+
       '<div class="comp-spotlight-numbers">'+
         '<div><div class="comp-big-prob-label">WINNING %</div><div class="comp-big-prob">'+leader.winPct.toFixed(1)+'<em>%</em></div></div>'+
@@ -910,11 +889,13 @@
   function renderRace(rows){
     const el=$("competitionRace");if(!el)return;
     const race=[...rows].sort((a,b)=>b.winPct-a.winPct||b.w-a.w||b.projected-a.projected);
-    el.innerHTML=race.map((r,i)=>
+    const title=p=>p>0&&p<1?'<1':p.toFixed(0);
+    el.innerHTML='<div class="comp-race-head" aria-hidden="true"><span>#</span><span>Owner</span><span>Win %</span><span>Title %</span></div>'+race.map((r,i)=>
       '<div class="comp-race-row '+(i===0?'leader':'')+'" style="--prob:'+Math.max(1,r.winPct)+'%">'+
         '<div class="comp-race-rank">'+(i+1)+'</div>'+
-        '<div class="comp-race-name"><div class="comp-race-name-line">'+ownerButton(r.name,r.name,"race")+'<b class="comp-race-record" aria-label="'+r.w+' wins, '+r.l+' losses">'+r.w+'–'+r.l+'</b></div><small class="comp-projection-stack"><span>PRESEASON <b>'+r.preseasonProjected.toFixed(1)+' WINS</b></span><span>LIVE PROJECTION <b>'+r.liveProjected.toFixed(1)+' WINS</b></span></small></div>'+
-        '<div class="comp-race-pct">'+r.winPct.toFixed(1)+'<span>%</span></div>'+
+        '<div class="comp-race-name"><div class="comp-race-name-line">'+ownerButton(r.name,r.name,"race")+'<b class="comp-race-record" aria-label="'+r.w+' wins, '+r.l+' losses">'+r.w+'–'+r.l+'</b></div><small class="comp-projection-stack"><span>ON TRACK FOR <b>'+r.liveProjected.toFixed(0)+' WINS</b></span></small></div>'+
+        '<div class="comp-race-pct" aria-label="Win percentage '+r.winPct.toFixed(1)+'">'+r.winPct.toFixed(1)+'<span>%</span></div>'+
+        '<div class="comp-race-title" aria-label="Title chance '+title(r.probability)+' percent">'+title(r.probability)+'<span>%</span></div>'+
       '</div>'
     ).join("");
   }
@@ -926,7 +907,7 @@
     renderRace(rows);
     syncOwnerProfileSelects(rows);
     el.innerHTML=rows.map((r,i)=>{
-      const teams=r.teams.map(t=>'<button class="comp-team-chip" style="'+teamStyle(t.name)+'" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')"><img src="'+teamLogo(t.name)+'" alt=""><span>'+esc(shortTeam(t.name))+'</span><b>#'+(t.rank||"—")+' · '+t.w+"-"+t.l+'</b></button>').join("");
+      const teams=r.teams.map(t=>'<button class="comp-team-chip" style="'+teamStyle(t.name)+'" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')"><img src="'+teamLogo(t.name)+'" alt=""><span>'+esc(shortTeam(t.name))+'</span><b><i>#'+(t.rank||"—")+' · </i>'+t.w+"-"+t.l+'</b></button>').join("");
       const d=today[r.name]||{w:0,l:0,games:0};
       const daily=d.games?(d.w+"-"+d.l+" TODAY"):"NO FINALS TODAY";
       return '<article class="comp-player-card '+(i===0?'leader':'')+'">'+
@@ -972,15 +953,6 @@
     target.innerHTML='<div class="nba-ladder-groups'+(nbaLadderView==='league'?'':' nba-ladder-grouped')+'">'+tables+'</div><p class="nba-ladder-note">Team records, not owner totals. GB = games behind each group’s leader. '+(nbaLadderView==='league'?'Equal records are listed alphabetically; this is not playoff seeding.':'Equal records use the supplied conference seed where available, then team name.')+' Missing records are shown as —.</p>';
     target.querySelectorAll('[data-ladder-team]').forEach(button=>button.onclick=()=>previewTeamFromCompetition(button.dataset.ladderTeam));
   }
-
-  function gameStatusText(g){
-    if(g.status==="FINAL")return "FINAL";
-    if(g.status==="IN")return g.detail||"LIVE";
-    return timeSydney(g.date);
-  }
-
-
-
 
   let slateOffset=null,slateDayKey="",slateToday=[],slateRecords={};
   const dateSlates=new Map();
@@ -1235,7 +1207,7 @@
     const picker=$("competitionGameDate");if(picker){picker.value=selectedKey;picker.min=firstSlate;picker.max=lastSlate;}
     const previous=$("competitionDayPrevious"),next=$("competitionDayNext");if(previous)previous.disabled=selectedKey<=firstSlate;if(next)next.disabled=selectedKey>=lastSlate;
     for(const offset of [0,1]){const tab=$("competitionDay"+offset);if(tab)tab.setAttribute("aria-pressed",String(slateOffset===offset));}
-    const hint=$("competitionDayHint");if(hint)hint.textContent=item?.error?item.error:item?.loading?"Refreshing selected date…":(item?.at?"Updated "+timeSydney(new Date(item.at))+" · ":"")+"Sydney time"+(selectedKey!==todayKey?" · records shown are current":"");
+    const hint=$("competitionDayHint");if(hint)hint.textContent=item?.error?item.error:item?.loading?"Refreshing selected date…":(item?.at?"Updated "+timeSydney(new Date(item.at))+" · ":"")+"Sydney time"+(selectedKey!==todayKey?" · records shown are current":"")+(games.length?". Win chances are pregame estimates. Tap a game for its stats.":"");
     bindSlateSwipe(el);
     if(!games.length){el.innerHTML='<div class="comp-empty">'+(item?.loading?'Loading this date’s games…':item?.error?'Schedule unavailable. Use Refresh to try again.':'No regular-season or playoff games listed for this Sydney date. Pick another date or use the arrows.')+'</div>';return}
     const teamLine=name=>{
@@ -1728,7 +1700,14 @@
     void mountTeamCharts(name,detail,chartGames,shown,scheduleResult.status==="fulfilled");
   }
 
-  async function getCompetitionData(force=false){
+  // Start-up asks for the same data twice; share the request already on its way.
+  let loadingData=null;
+  function getCompetitionData(force=false){
+    if(loadingData)return loadingData;
+    loadingData=loadCompetitionData(force).finally(()=>{loadingData=null});
+    return loadingData;
+  }
+  async function loadCompetitionData(force){
     const demo=isTestDraft();
     if(demo)return demoCompetitionData();
     if(!force&&cache.records&&cache.dayKey===sydneyKey()&&Date.now()-cache.at<CACHE_MS)return cache;
@@ -1815,7 +1794,7 @@
       if(stamp)stamp.textContent=(data.demo?"DEMO · ":regularSeasonStarted()?"UPDATED ":"PRESEASON PROJECTION · ")+new Intl.DateTimeFormat("en-AU",{timeZone:TZ,day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date());
       if(status&&!data.demo&&!recordsUsable(data.records))status.textContent="NBA records are not loading right now, so wins show as 0–0. Nothing has been lost · trying again shortly";
       else if(status&&!data.demo&&regularSeasonStarted()&&Date.now()-recordsAt>30*60*1000)status.textContent="NBA records are not loading right now · showing the last results saved "+daySydney(new Date(recordsAt))+", "+timeSydney(new Date(recordsAt));
-      else if(status)status.textContent=data.demo?"Test draft · seeded competition results for troubleshooting":regularSeasonStarted()?"Regular-season NBA results · auto-checking every 2 minutes":"2026–27 SEASON PROJECTIONS · reset at opening tip, then live records take over";
+      else if(status)status.textContent=data.demo?"Test draft · seeded competition results for troubleshooting":regularSeasonStarted()?"Live results · checks every 2 minutes":"2026–27 SEASON PROJECTIONS · reset at opening tip, then live records take over";
     }catch(e){
       console.warn("Competition refresh failed",e);
       if(status)status.textContent="Live competition data unavailable · try Refresh";
@@ -1898,6 +1877,17 @@
       autoUpdateRunning
     };
   }
+
+  // Phone menus fade at the right edge until they are swiped to the end.
+  const markMenus=()=>document.querySelectorAll(".competition-hub-tabs").forEach(menu=>menu.classList.toggle("at-end",menu.scrollLeft+menu.clientWidth>=menu.scrollWidth-6));
+  document.addEventListener("scroll",e=>{if(e.target.classList?.contains("competition-hub-tabs"))markMenus()},{capture:true,passive:true});
+  window.addEventListener("resize",markMenus);
+  if(typeof MutationObserver!=="undefined"&&document.body)new MutationObserver(()=>setTimeout(()=>{
+    // Bring the page you are on into view in the menu.
+    document.querySelectorAll(".screen.active .competition-hub-tabs").forEach(menu=>{const here=menu.querySelector(".active");if(here&&menu.scrollWidth>menu.clientWidth)menu.scrollLeft=here.offsetLeft-(menu.clientWidth-here.offsetWidth)/2});
+    markMenus();
+  },50)).observe(document.body,{attributes:true,attributeFilter:["data-screen","class"]});
+  markMenus();
 
   // Expose lightweight diagnostics for QA/support without adding UI clutter.
   // Activate the post-draft landing dashboard on first load.
