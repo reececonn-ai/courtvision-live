@@ -85,6 +85,7 @@
       '<em>'+(live?mine+"–"+theirs:chance===null?"":chance+"%")+'</em></li>';
   }
 
+  const theirs=name=>nick(name)+(/s$/.test(nick(name))?"’":"’s"); // the Bulls’, the Heat’s
   const colours=()=>window.cvTeamColours,edge=name=>colours()?' style="--tc:'+colours().mark(name)+'"':"";
 
   /* ---------- Owner page ---------- */
@@ -257,7 +258,7 @@
         ["Average margin",Number.isFinite(t.margin)?signed(t.margin):"—","points a game",Number.isFinite(t.margin)?tone(t.margin):""],...(attack?[["Attack",place(attack.rank),"of 30"]]:[]),...(defence?[["Defence",place(defence.rank),"of 30"]]:[])]);
     }
     const none=d.scheduleFailed?"Games are not loading right now.":d.games?"":"Loading games…";
-    html+='<div class="pf-cards">'+card("NEXT GAMES","",next.length?'<ul>'+next.map(g=>gameRow(g,name,{day:true,about:true})).join("")+'</ul><p class="pf-note">The % is the '+esc(nick(name))+'’ chance of winning. Sydney time.</p>':'<p class="pf-note">'+(none||"No games coming up.")+'</p>')+
+    html+='<div class="pf-cards">'+card("NEXT GAMES","",next.length?'<ul>'+next.map(g=>gameRow(g,name,{day:true,about:true})).join("")+'</ul><p class="pf-note">The % is the '+esc(theirs(name))+' chance of winning. Sydney time.</p>':'<p class="pf-note">'+(none||"No games coming up.")+'</p>')+
       card("LAST RESULTS","",finals.length?'<ul>'+finals.slice(0,allResults?99:5).map(g=>gameRow(g,name,{day:true,about:true})).join("")+'</ul>'+(finals.length>5?'<button type="button" class="pf-more" data-all-results>'+(allResults?"Show less":"Show all "+finals.length+" results")+'</button>':""):'<p class="pf-note">'+(none||"No games played yet.")+'</p>')+
       card("PLAYERS","",d.squad?squadMarkup(d.squad):'<p class="pf-note">Loading players…</p>')+
       (d.injuries?.length?card("INJURIES","",injuryMarkup(d.injuries,d.squad||[])):d.injuries?card("INJURIES","",'<p class="pf-note">Nobody is listed as injured.</p>'):"")+
@@ -273,7 +274,7 @@
   }
   async function openTeam(name,host){
     const d=detailData={name,games:null,squad:null,injuries:null,news:null},t=meta(name),key=typeof espnTeamKey==="function"?espnTeamKey(t[1]):String(t[1]).toLowerCase();
-    squadSort="points";fullSquad=false;allResults=false;host.dataset.team=name;host.cvHtml="";drawTeam();ticker(nick(name).toUpperCase(),"The "+nick(name)+"’ players, games and injuries.");
+    squadSort="points";fullSquad=false;allResults=false;host.dataset.team=name;host.cvHtml="";drawTeam();ticker(nick(name).toUpperCase(),"The "+theirs(name)+" players, games and injuries.");
     const here=()=>detailData===d&&team===name,redraw=()=>{if(here())drawTeam()};
     void ready().then(redraw);
     if(!api().fetchNbaJson)return;
