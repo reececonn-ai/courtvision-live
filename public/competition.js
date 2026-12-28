@@ -9,6 +9,12 @@
   const REGULAR_SEASON_KEY="2026-10-21";
   const regularSeasonStarted=()=>Date.now()>=REGULAR_SEASON_START;
   const CACHE_MS=15*60*1000;
+  // Standings only count when every franchise is in them. The last full set is
+  // kept on this phone so an ESPN outage shows real records, never 0-0.
+  const ALL_TEAMS=30;
+  const LAST_RECORDS_KEY="courtvision-last-records-"+SEASON_YEAR;
+  const fullRecords=r=>!!r&&Object.keys(r).length===ALL_TEAMS;
+  let recordsAt=0,lastPostedRows="";
   let cache={at:0,records:null,games:null,recent:null,demo:false};
   let refreshToken=0;
   let autoUpdateTimer=null;
@@ -395,12 +401,24 @@
       const local="/api/nba/standings?season="+SEASON_YEAR+(force?"&fresh=1":"");
       const data=await fetchNbaJson(local,direct,9000);
       const out=parseStandings(data);
-      if(Object.keys(out).length>=24)return out;
+      if(fullRecords(out)){
+        recordsAt=Date.now();
+        try{localStorage.setItem(LAST_RECORDS_KEY,JSON.stringify({at:recordsAt,records:out}))}catch(_){}
+        return out;
+      }
     }catch(e){}
     // Do not fan a standings failure out into 30 individual team requests. Keep
     // the last good table visible and let the next scheduled refresh retry.
-    return cache.records||{};
+    if(fullRecords(cache.records))return cache.records;
+    try{
+      const saved=JSON.parse(localStorage.getItem(LAST_RECORDS_KEY)||"null");
+      if(fullRecords(saved?.records)&&saved.at>=REGULAR_SEASON_START){recordsAt=saved.at;return saved.records}
+    }catch(_){}
+    return {};
   }
+  const recordsUsable=records=>!regularSeasonStarted()||fullRecords(records);
+  // Trades settle wins permanently, so they need standings from the last few minutes.
+  const recordsFresh=()=>!regularSeasonStarted()||(fullRecords(cache.records)&&Date.now()-recordsAt<5*60*1000);
 
   function quarterValues(team){
     const lines=team?.linescores;if(!Array.isArray(lines)||lines.length<4)return null;
@@ -571,6 +589,7 @@
     const offered=proposal?.offeredTeam,requested=proposal?.requestedTeam,requester=proposal?.requester,partner=proposal?.partner;
     if(!offered||!requested||offered===requested)throw new Error("Invalid trade teams");
     if(state.assignments?.[offered]?.player!==requester||state.assignments?.[requested]?.player!==partner)throw new Error("Team ownership changed before the vote finished");
+    if(!recordsFresh())throw new Error("NBA records are not up to date");
     const records=cache.records||{},ledger=ensureTradeLedger(records),settle=(team,owner)=>{
       const r=records[team]||{w:0,l:0},epoch=ledger.teams[team]||{owner,w:0,l:0},bank=ledger.banked[owner]||(ledger.banked[owner]={w:0,l:0});
       bank.w+=(Math.max(0,r.w-(Number(epoch.w)||0)));bank.l+=(Math.max(0,r.l-(Number(epoch.l)||0)));
@@ -588,10 +607,7 @@
     reconcileState();
     state.history.push("TRADE · "+requester+" sent "+offered+" to "+partner+" for "+requested+" · previous wins retained");
     state.lastAction=requester+" and "+partner+" completed a trade";
-    saveState();
-    cache.at=0;
-    void refreshCompetitionBoard(true);
-    return {offeredRecord,requestedRecord,at};
+    return {offeredRecord,requestedRecord,at}; // the trade desk saves this as one change
   }
 
   function calculateProbabilities(rows,sims=5000){
@@ -1322,8 +1338,10 @@
       rows:rows.map((r,i)=>({name:r.name,rank:i+1,w:r.w,l:r.l,projected:+r.projected.toFixed(2),probability:+r.probability.toFixed(2)}))
     };
     mergeSeasonSnapshot(snapshot);
-    if(typeof persist==="function")persist();
-    if(!demo)void pushSeasonSnapshot(snapshot);
+    // Kept on this phone and in the room's daily history. It never re-saves the league.
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}catch(_){}
+    const rowsKey=snapshot.key+JSON.stringify(snapshot.rows);
+    if(!demo&&rowsKey!==lastPostedRows){lastPostedRows=rowsKey;void pushSeasonSnapshot(snapshot)}
     return snapshot;
   }
 
@@ -1822,7 +1840,7 @@
       // Clear projection-only competition snapshot history at the opening tip.
       state.competitionSnapshots=(state.competitionSnapshots||[]).filter(x=>x && (!regularSeasonStarted()||x.key>=REGULAR_SEASON_KEY));
       let rows=calculateProbabilities(ownerSummaries(data.records||{}));
-      saveCompetitionSnapshot(rows,data.demo);
+      if(data.demo||recordsUsable(data.records))saveCompetitionSnapshot(rows,data.demo);
       renderLeaderboard(rows,data.demo,data.games||[]);
       renderNbaLadder(data.records||{},data.demo);
       renderGames(data.games||[],data.records||{});
@@ -1830,7 +1848,9 @@
       updateCompetitionTicker(rows,data.games||[],data.recent||[],data.demo);
       const stamp=$("competitionUpdated");
       if(stamp)stamp.textContent=(data.demo?"DEMO · ":regularSeasonStarted()?"UPDATED ":"PRESEASON PROJECTION · ")+new Intl.DateTimeFormat("en-AU",{timeZone:TZ,day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date());
-      if(status)status.textContent=data.demo?"Test draft · seeded competition results for troubleshooting":regularSeasonStarted()?"Regular-season NBA results · auto-checking every 2 minutes":"2026–27 SEASON PROJECTIONS · reset at opening tip, then live records take over";
+      if(status&&!data.demo&&!recordsUsable(data.records))status.textContent="NBA records are not loading right now, so wins show as 0–0. Nothing has been lost · trying again shortly";
+      else if(status&&!data.demo&&regularSeasonStarted()&&Date.now()-recordsAt>30*60*1000)status.textContent="NBA records are not loading right now · showing the last results saved "+daySydney(new Date(recordsAt))+", "+timeSydney(new Date(recordsAt));
+      else if(status)status.textContent=data.demo?"Test draft · seeded competition results for troubleshooting":regularSeasonStarted()?"Regular-season NBA results · auto-checking every 2 minutes":"2026–27 SEASON PROJECTIONS · reset at opening tip, then live records take over";
     }catch(e){
       console.warn("Competition refresh failed",e);
       if(status)status.textContent="Live competition data unavailable · try Refresh";
@@ -1934,6 +1954,7 @@
     competitionTidbits,
     records:()=>JSON.parse(JSON.stringify(cache.records||{})),
     executeTrade,
+    recordsFresh,
     ensureTradeLedger,
     competitionTickerItems,
     health:competitionHealth,
