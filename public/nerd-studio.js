@@ -5,14 +5,11 @@
   const palette=["#63c8ff","#f2bb63","#b49bff","#77d8b6","#f18ba3","#c9d878"];
   let latest=null,classic=false;
   const colour=(name,rows)=>palette[Math.max(0,[...rows].map(r=>r.name).sort().indexOf(name))%palette.length];
-  function formFor(name,recent){
-    const teams=new Set(latest.rows.find(r=>r.name===name)?.teams?.map(t=>t.name)||[]);
-    const results=[];
-    for(const g of [...recent].filter(g=>g.status==="FINAL").sort((a,b)=>b.date-a.date)){
-      for(const side of ["home","away"]){if(teams.has(g[side]))results.push({won:g[side+"Winner"],margin:g[side+"Score"]-g[(side==="home"?"away":"home")+"Score"]});}
-      if(results.length>=10)break;
-    }
-    const ten=results.slice(0,10);return {w:ten.filter(x=>x.won).length,l:ten.filter(x=>!x.won).length,n:ten.length,margin:ten.reduce((n,x)=>n+x.margin,0)};
+  // Each owned team's last 10 games added together, plus season scoring margin.
+  function formFor(r){
+    const teams=r?.teams||[],ten=teams.filter(t=>t.last10),scored=teams.filter(t=>Number.isFinite(t.margin)&&t.w+t.l>0);
+    const w=ten.reduce((n,t)=>n+t.last10.w,0),l=ten.reduce((n,t)=>n+t.last10.l,0),games=scored.reduce((n,t)=>n+t.w+t.l,0);
+    return {w,l,n:w+l,margin:games?scored.reduce((n,t)=>n+t.margin*(t.w+t.l),0)/games:null};
   }
   function currentRace(rows){
     const max=Math.max(1,...rows.map(r=>r.probability));
@@ -45,52 +42,87 @@
         const key=g.id||[g.date,g.home,g.away].join("|");if(seen.has(key))return false;seen.add(key);return true;
       }).map(g=>{const h=g.home===t.name;return {won:!!g[h?"homeWinner":"awayWinner"],pf:Number(g[h?"homeScore":"awayScore"]),pa:Number(g[h?"awayScore":"homeScore"])}});
       const scored=games.filter(g=>Number.isFinite(g.pf)&&Number.isFinite(g.pa)),last=games.slice(0,5),played=t.w+t.l;
-      return {...t,owner:r.name,played,delta:played&&Number.isFinite(t.line)?t.w-played*t.line/82:null,form:last.filter(g=>g.won).length,formN:last.length,n:games.length,scoredN:scored.length,pf:scored.length?scored.reduce((n,g)=>n+g.pf,0)/scored.length:null,pa:scored.length?scored.reduce((n,g)=>n+g.pa,0)/scored.length:null,margin:scored.length?scored.reduce((n,g)=>n+g.pf-g.pa,0)/scored.length:null,close:scored.filter(g=>Math.abs(g.pf-g.pa)<=5),blowouts:scored.filter(g=>g.pf-g.pa>=15).length};
+      const season=Number.isFinite(t.margin)&&played>0,avg=f=>scored.length?scored.reduce((n,g)=>n+f(g),0)/scored.length:null;
+      // Season figures come from the standings. The loaded days of games are only a fallback.
+      return {...t,owner:r.name,played,delta:played&&Number.isFinite(t.line)?t.w-played*t.line/82:null,form:t.last10?t.last10.w:last.filter(g=>g.won).length,formN:t.last10?t.last10.w+t.last10.l:last.length,n:games.length,scoredN:season?played:scored.length,pf:season?t.pf:avg(g=>g.pf),pa:season?t.pa:avg(g=>g.pa),margin:season?t.margin:avg(g=>g.pf-g.pa),close:scored.filter(g=>Math.abs(g.pf-g.pa)<=5),blowouts:scored.filter(g=>g.pf-g.pa>=15).length};
     }));
   }
 
 
-  // Draft-price efficiency, read-only; no extra API calls.
-  let valueMode="projected";
-  function paidTeamValue(rows,mode){
-    const ranked=[];
-    for(const r of rows)for(const t of r.teams||[]){
-      const a=state.assignments?.[t.name],cost=Number(a?.amount);
-      if(!a||a.barrel||!(cost>0))continue;
-      const actual=Number(t.w),projected=Number(t.liveExpected??t.expected);
-      const wins=mode==="current"?actual:projected;
-      if(!(wins>0)||!Number.isFinite(wins))continue;
-      ranked.push({name:t.name,owner:r.name,cost,actual,projected,score:wins/cost,perWin:cost/wins});
+  // Draft value, read-only; no extra API calls.
+  let valueMode="price";
+  // Trades swap prices between roster slots. Walk them back so each team keeps
+  // the price and owner it had on draft night.
+  function draftBoard(assignments,events){
+    const board={};
+    for(const [name,a] of Object.entries(assignments||{}))board[name]={owner:a?.player,price:a?.barrel?0:Number(a?.amount),barrel:!!a?.barrel};
+    for(const e of [...(events||[])].reverse()){
+      const one=board[e.offeredTeam],two=board[e.requestedTeam];
+      if(one&&two){board[e.offeredTeam]=two;board[e.requestedTeam]=one;}
     }
-    return ranked.sort((a,b)=>b.score-a.score||a.cost-b.cost||a.name.localeCompare(b.name));
+    return board;
+  }
+  // What each price bought in this league: a straight line through all the
+  // draft prices and the preseason win tips.
+  function priceLine(points){
+    const n=points.length;if(n<8)return null;
+    const mx=points.reduce((s,p)=>s+p.price,0)/n,my=points.reduce((s,p)=>s+p.line,0)/n;
+    const spread=points.reduce((s,p)=>s+(p.price-mx)**2,0);if(!spread)return null;
+    const perDollar=points.reduce((s,p)=>s+(p.price-mx)*(p.line-my),0)/spread;
+    return {base:my-perDollar*mx,perDollar};
+  }
+  function draftValue(rows){
+    const board=draftBoard(state.assignments,state.tradeLedger?.events),teams=[];
+    for(const r of rows)for(const t of r.teams||[]){
+      const d=board[t.name];if(!d||!Number.isFinite(d.price))continue;
+      teams.push({name:t.name,owner:d.owner||r.name,cost:d.price,barrel:d.barrel,actual:Number(t.w),projected:Number(t.liveExpected??t.expected),line:t.line});
+    }
+    const fit=priceLine(teams.filter(t=>Number.isFinite(t.line)).map(t=>({price:t.cost,line:t.line})));
+    for(const t of teams){t.par=fit?fit.base+fit.perDollar*t.cost:null;t.over=fit&&Number.isFinite(t.projected)?t.projected-t.par:null;}
+    return teams;
+  }
+  function pricedOrder(rows){return draftValue(rows).filter(t=>t.over!==null).sort((a,b)=>b.over-a.over||a.name.localeCompare(b.name))}
+  function paidTeamValue(rows,mode){
+    return draftValue(rows).filter(t=>t.cost>0&&!t.barrel).map(t=>{
+      const wins=mode==="current"?t.actual:t.projected;
+      return {...t,score:wins/t.cost,perWin:t.cost/wins};
+    }).filter(t=>Number.isFinite(t.score)&&t.score>0).sort((a,b)=>b.score-a.score||a.cost-b.cost||a.name.localeCompare(b.name));
   }
 
   function bestValueLab(rows){
-    const ranked=paidTeamValue(rows,valueMode);
-    const buttons='<div class="ns-bargain-controls" role="group" aria-label="Value metric">'+
-      '<button type="button" data-value-mode="projected" aria-pressed="'+(valueMode==="projected")+'">Projected wins</button>'+
-      '<button type="button" data-value-mode="current" aria-pressed="'+(valueMode==="current")+'">Wins so far</button></div>';
+    const byPrice=pricedOrder(rows);
+    if(valueMode==="price"&&!byPrice.length)valueMode="projected";
+    const priced=valueMode==="price",ranked=priced?byPrice:paidTeamValue(rows,valueMode);
+    const tab=(mode,label)=>'<button type="button" data-value-mode="'+mode+'" aria-pressed="'+(valueMode===mode)+'">'+label+'</button>';
+    const buttons='<div class="ns-bargain-controls" role="group" aria-label="Value metric">'+(byPrice.length?tab("price","Wins vs price"):'')+tab("projected","Projected per $")+tab("current","So far per $")+'</div>';
     const card=(v,i)=>{
       const team=typeof teamByName==="function"?teamByName(v.name):null;
-      const img=team?'<img src="'+esc(logoUrl(team[1]))+'" loading="lazy" alt="">':'';
-      const count=valueMode==="current"?v.actual+" current wins":v.projected.toFixed(1)+" projected wins";
+      const img=team?'<img src="'+esc(logoUrl(team[1]))+'" loading="lazy" alt="">':'<span></span>';
+      const cost=v.barrel?'Barrel pick':'$'+v.cost;
+      const count=priced?'on track for '+v.projected.toFixed(0)+' wins':valueMode==="current"?v.actual+" wins so far":v.projected.toFixed(1)+" projected wins";
+      const metric=priced?'<strong class="'+(v.over>=0?'positive':'negative')+'">'+plus(v.over)+' <span>wins</span></strong><small>'+v.par.toFixed(0)+' expected at '+(v.barrel?'$0':cost)+'</small>':
+        '<strong>'+v.score.toFixed(2)+' <span>W/$</span></strong><small>$'+v.perWin.toFixed(2)+' per win</small>';
       return '<article class="ns-bargain-row"><span class="ns-bargain-rank">'+(i+1)+'</span>'+img+
-        '<div class="ns-bargain-name"><strong>'+esc(v.name)+'</strong><small>'+esc(v.owner)+' · $'+v.cost.toFixed(2)+' paid · '+count+'</small></div>'+
-        '<div class="ns-bargain-metric"><strong>'+v.score.toFixed(2)+' <span>W/$</span></strong><small>$'+v.perWin.toFixed(2)+' per win</small></div></article>';
+        '<div class="ns-bargain-name"><strong>'+esc(v.name)+'</strong><small>'+esc(v.owner)+' · '+cost+' · '+count+'</small></div>'+
+        '<div class="ns-bargain-metric">'+metric+'</div></article>';
     };
-    const main=ranked.length?'<div class="ns-bargain-list">'+ranked.slice(0,10).map(card).join("")+'</div>':'<p class="ns-note">No paid teams with positive '+(valueMode==="current"?'regular-season wins':'projected wins')+' yet.</p>';
-    const more=ranked.length>10?'<details class="ns-bargain-more"><summary>View all '+ranked.length+' paid teams</summary><div class="ns-bargain-list">'+ranked.slice(10).map((v,i)=>card(v,i+10)).join("")+'</div></details>':'';
-    const note='<p class="ns-note">Higher W/$ means better value; lower cost per win means better value. Barrel and $0 picks are unranked to avoid division by zero. On traded teams, the recorded price follows the current roster slot. '+(valueMode==="current"?'Early-season rankings can swing sharply.':'Projected wins are CourtVision’s current full-season estimate.')+'</p>';
-    return buttons+main+more+note;
+    const totals=new Map();
+    if(priced)for(const v of ranked){const x=totals.get(v.owner)||{over:0,cost:0};x.over+=v.over;x.cost+=v.cost;totals.set(v.owner,x);}
+    const scores=priced?'<h4 class="ns-draft-head">Who drafted best?<small>Wins above or below what the money should have bought</small></h4><div class="ns-draft-scores">'+[...totals].sort((a,b)=>b[1].over-a[1].over).map(([name,x])=>'<div><small>'+esc(name)+'</small><strong class="'+(x.over>=0?'positive':'negative')+'">'+plus(x.over)+'</strong><span>$'+x.cost+' spent</span></div>').join("")+'</div><h4 class="ns-draft-head">Every pick, best to worst</h4>':'';
+    const shown=priced?5:10;
+    const main=ranked.length?'<div class="ns-bargain-list">'+ranked.slice(0,shown).map(card).join("")+'</div>':'<p class="ns-note">No paid teams with '+(valueMode==="current"?'wins':'projected wins')+' yet.</p>';
+    const more=ranked.length>shown?'<details class="ns-bargain-more"><summary>View all '+ranked.length+' teams</summary><div class="ns-bargain-list">'+ranked.slice(shown).map((v,i)=>card(v,i+shown)).join("")+'</div></details>':'';
+    const note='<p class="ns-note">'+(priced?'Compares each team’s projected wins with what teams at that price were tipped to win on draft night. Plus means a bargain. Prices are the original draft prices, even after a trade.':
+      'Wins divided by draft price. Cheap teams nearly always top this list, even bad ones, so use “Wins vs price” to judge a pick. Barrel and $0 picks cannot be ranked here.')+'</p>';
+    return buttons+scores+main+more+note;
   }
   function bindValueTabs(root,rows){
     if(!root)return;
     root.querySelectorAll('[data-value-mode]').forEach(button=>button.addEventListener('click',()=>{
       const mode=button.dataset.valueMode;
-      if(mode!=="current"&&mode!=="projected")return;
-      if(mode!==valueMode){
-        valueMode=mode;root.innerHTML=bestValueLab(rows);bindValueTabs(root,rows);
-      }
+      if(!["price","current","projected"].includes(mode)||mode===valueMode)return;
+      valueMode=mode;root.innerHTML=bestValueLab(rows);bindValueTabs(root,rows);
+      root.querySelector('[data-value-mode="'+mode+'"]')?.focus({preventScroll:true});
     }));
   }
 
@@ -187,7 +219,7 @@
     if(high&&high.delta>=.05)items.push(['BEATING THE LINE',high.name,plus(high.delta)+' wins above preseason pace through '+high.played+' games. '+high.owner+' gets the lift.']);
     if(low&&low.delta<=-.05)items.push(['BELOW EXPECTATIONS',low.name,Math.abs(low.delta).toFixed(1)+' wins below preseason pace through '+low.played+' games. Owned by '+low.owner+'.']);
     const hot=teams.filter(t=>t.formN>=3&&t.form/t.formN>=.6).sort((a,b)=>b.form/b.formN-a.form/a.formN||b.formN-a.formN)[0];
-    if(hot)items.push(['FORM CHECK',hot.name,hot.form+'–'+(hot.formN-hot.form)+' in its last '+hot.formN+' available games.']);
+    if(hot)items.push(['FORM CHECK',hot.name,hot.form+'–'+(hot.formN-hot.form)+' in its last '+hot.formN+' games.']);
     const key=new Date().toLocaleDateString("en-CA",{timeZone:"Australia/Sydney"});
     const previous=(state.competitionSnapshots||[]).filter(s=>!!s.demo===!!demo&&s.key<key&&Array.isArray(s.rows)).sort((a,b)=>String(b.key).localeCompare(String(a.key)))[0];
     const moves=rows.map(r=>({r,old:previous?.rows.find(p=>p.name===r.name)})).filter(x=>Number.isFinite(x.old?.probability)).map(x=>({...x,change:x.r.probability-x.old.probability})).sort((a,b)=>Math.abs(b.change)-Math.abs(a.change));
@@ -195,15 +227,15 @@
 
     const scored=teams.filter(t=>t.scoredN>=2);
     const attack=[...scored].sort((a,b)=>b.pf-a.pf)[0];
-    if(attack)items.push(['BUCKET GETTERS',attack.name,attack.pf.toFixed(1)+' points per game across '+attack.scoredN+' available scored games.']);
+    if(attack)items.push(['BUCKET GETTERS',attack.name,attack.pf.toFixed(1)+' points per game across '+attack.scoredN+' games. The best attack in the competition.']);
     const defense=[...scored].sort((a,b)=>a.pa-b.pa)[0];
-    if(defense)items.push(['LOCKING IT DOWN',defense.name,defense.pa.toFixed(1)+' points allowed per game across '+defense.scoredN+' available scored games.']);
+    if(defense)items.push(['LOCKING IT DOWN',defense.name,defense.pa.toFixed(1)+' points allowed per game across '+defense.scoredN+' games. The tightest defence in the competition.']);
     const margin=[...scored].sort((a,b)=>b.margin-a.margin)[0];
-    if(margin&&margin.margin>0)items.push(['WINNING WITH ROOM',margin.name,plus(margin.margin)+' average scoring margin across '+margin.scoredN+' available scored games.']);
+    if(margin&&margin.margin>0)items.push(['WINNING WITH ROOM',margin.name,plus(margin.margin)+' points a game better than its opponents across '+margin.scoredN+' games.']);
     const close=teams.filter(t=>t.close.length>=2).map(t=>({...t,cw:t.close.filter(g=>g.won).length})).filter(t=>t.cw/t.close.length>=.6).sort((a,b)=>b.cw/b.close.length-a.cw/a.close.length||b.close.length-a.close.length)[0];
     if(close)items.push(['NAIL-BITERS',close.name,close.cw+'–'+(close.close.length-close.cw)+' in available games decided by five points or fewer. Final-score margin, not clutch-time stats.']);
     const cold=teams.filter(t=>t.formN>=3&&t.form/t.formN<=.4).sort((a,b)=>a.form/a.formN-b.form/b.formN||b.formN-a.formN)[0];
-    if(cold)items.push(['NEEDS A RESPONSE',cold.name,cold.form+'–'+(cold.formN-cold.form)+' in its last '+cold.formN+' available games.']);
+    if(cold)items.push(['NEEDS A RESPONSE',cold.name,cold.form+'–'+(cold.formN-cold.form)+' in its last '+cold.formN+' games.']);
     const carries=rows.filter(r=>r.w>=3&&r.teams.length>1).map(r=>({r,t:[...r.teams].sort((a,b)=>b.w-a.w)[0]})).filter(x=>x.t.w>=2&&x.t.w/x.r.w>=.4).sort((a,b)=>b.t.w/b.r.w-a.t.w/a.r.w||b.t.w-a.t.w);
     if(carries[0]){const {r,t}=carries[0];items.push(['THE CARRY JOB',t.name,t.w+' of '+r.name+'’s '+r.w+' squad wins ('+(100*t.w/r.w).toFixed(0)+'%).']);}
     const ranked=[...rows].sort((a,b)=>b.projected-a.projected),pairs=ranked.slice(1).map((r,i)=>({a:ranked[i],b:r,gap:ranked[i].projected-r.projected})).sort((a,b)=>a.gap-b.gap);
@@ -230,11 +262,9 @@
       return {r,results};
     }).filter(x=>x.results.length>=2&&x.results.every(g=>g.won)).sort((a,b)=>b.results.length-a.results.length||a.r.name.localeCompare(b.r.name));
     if(sweeps[0]){const x=sweeps[0];items.unshift(['SQUAD SWEEP',x.r.name,x.results.length+'–0 in completed owned-team games on '+lastDay+' (Sydney). Every available completed result went their way; other fixtures may still remain.',x.results.map(g=>g.team)]);}
-    const currentBest=paidTeamValue(rows,"current")[0],forecastBest=paidTeamValue(rows,"projected")[0];
-    const bargain=currentBest||forecastBest,metricType=currentBest?"current":"projected";
-    const valueCard=bargain?[["BEST VALUE",bargain.name,
-      bargain.score.toFixed(2)+" "+metricType+" wins per $1 of draft cost · $"+bargain.perWin.toFixed(2)+
-      " per "+metricType+" win. "+bargain.owner+" paid $"+bargain.cost.toFixed(2)+".",[bargain.name]]]:[];
+    const bargain=pricedOrder(rows)[0];
+    const valueCard=bargain&&bargain.over>0?[["BEST VALUE",bargain.name,
+      "On track for "+bargain.projected.toFixed(0)+" wins. Teams at "+(bargain.barrel?"$0":"$"+bargain.cost)+" were tipped for about "+bargain.par.toFixed(0)+". "+bargain.owner+"’s pick is the bargain of the draft.",[bargain.name]]]:[];
     const news=demo?[]:newsInsights(rows);
     return [...news.slice(0,2),...valueCard,...storyItems(recent),...news.slice(2),...items];
   }
@@ -285,7 +315,7 @@
       direct.push({g,won,margin:(home?g.homeScore:g.awayScore)-(home?g.awayScore:g.homeScore)});
     }
     const wins=direct.filter(x=>x.won).length,margin=direct.reduce((n,x)=>n+(Number.isFinite(x.margin)?x.margin:0),0);
-    const form=r=>{const f=formFor(r.name,recent);return f.n?f.w+"–"+f.l+" over "+f.n+" team results":"No recent results";};
+    const form=r=>{const f=formFor(r);return f.n?f.w+"–"+f.l+" in teams’ last 10":"No recent results";};
     const teamTable=r=>'<article class="ns-duel-squad"><h5>'+esc(r.name)+'</h5>'+[...r.teams].sort((a,b)=>b.expected-a.expected).map(t=>'<div class="ns-duel-team" style="'+teamStyle(t.name)+'">'+teamMark(t.name)+'<span><strong>'+esc(shortTeam(t.name))+'</strong><small>'+t.w+'–'+t.l+' NBA</small></span><b>'+(Number.isFinite(t.expected)?t.expected.toFixed(1):'—')+'<small>season forecast</small></b></div>').join('')+'</article>';
     const top=r=>[...r.teams].map(t=>t.expected).filter(Number.isFinite).sort((a,b)=>b-a).slice(0,2).reduce((a,b)=>a+b,0);
     const gap=mine.projected-other.projected;
@@ -359,40 +389,72 @@
     const meta=typeof teamByName==="function"?teamByName(name):null;
     return "--team1:"+(meta?.[2]||"#63c8ff")+";--team2:"+(meta?.[3]||"#a9e3ff")+";";
   }
+  const nick=name=>/Trail Blazers$/.test(name)?"Trail Blazers":String(name).split(" ").pop();
+  const net=n=>n>0?"+"+n:n<0?"−"+Math.abs(n):"0";
+  // One yardstick for both ends: wins minus losses earned for this owner. The top
+  // must be positive and the bottom negative, so a team can never be both.
+  function squadBalance(r){
+    const teams=(r.teams||[]).map(t=>{const w=t.ownerW??t.w,l=t.ownerL??t.l;return {...t,w,l,nbaW:t.w,nbaL:t.l,net:w-l}})
+      .sort((a,b)=>b.net-a.net||b.w-a.w||a.name.localeCompare(b.name));
+    const top=teams.length?teams[0].net:0,bottom=teams.length?teams[teams.length-1].net:0;
+    return {teams,total:r.w-r.l,banked:{w:r.bankedW||0,l:r.bankedL||0,net:(r.bankedW||0)-(r.bankedL||0)},
+      carrying:top>0?teams.filter(t=>t.net===top):[],holding:bottom<0?teams.filter(t=>t.net===bottom):[]};
+  }
+  function squadStory(r,numbers){
+    const b=squadBalance({...r,teams:numbers});
+    if(!(r.w+r.l))return '<article class="ns-portfolio-story"><header><strong>'+esc(r.name)+'</strong></header><p class="ns-squad-words">Fills in once this squad has played.</p></article>';
+    const max=Math.max(1,...b.teams.map(t=>Math.abs(t.net)),Math.abs(b.banked.net));
+    const bar=n=>'<div class="ns-balance-track" aria-hidden="true"><i class="'+(n<0?'down':'up')+'" style="left:'+(n<0?50-Math.abs(n)/max*50:50)+'%;width:'+Math.abs(n)/max*50+'%"></i></div>';
+    const lines=b.teams.map(t=>{
+      const tag=b.carrying.includes(t)?'<em class="positive">CARRYING</em>':b.holding.includes(t)?'<em class="negative">HOLDING BACK</em>':'';
+      return '<li>'+teamMark(t.name)+'<span><strong>'+esc(shortTeam(t.name))+'</strong><small>'+t.w+'–'+t.l+'</small></span><div>'+tag+bar(t.net)+'</div><b class="'+(t.net>0?'positive':t.net<0?'negative':'')+'">'+net(t.net)+'</b></li>';
+    }).join("")+(b.banked.w+b.banked.l?'<li><span class="ns-balance-bank">↺</span><span><strong>Traded</strong><small>'+b.banked.w+'–'+b.banked.l+'</small></span>'+bar(b.banked.net)+'<b>'+net(b.banked.net)+'</b></li>':'');
+    // The labels say it all unless one end of the scale is empty.
+    const words=(b.carrying.length?'':'Nobody is carrying this squad: no team has a winning record. ')+(b.holding.length?'':'Nobody is holding this squad back: no team has a losing record.');
+    // A team that only just arrived by trade is not this owner's surprise or letdown.
+    const judged=b.teams.filter(t=>t.w+t.l>=Math.min(10,t.nbaW+t.nbaL)&&Number.isFinite(t.delta)&&Number.isFinite(t.line)),best=[...judged].sort((x,y)=>y.delta-x.delta)[0],worst=[...judged].sort((x,y)=>x.delta-y.delta)[0];
+    const tips=[];
+    if(best&&best.delta>=1)tips.push('<li><small>BEST SURPRISE</small><span><b>'+esc(nick(best.name))+'</b> '+best.delta.toFixed(1)+' wins ahead of their preseason tip'+(best.nbaW<best.nbaL?'. Still losing, but tipped for only '+best.line+' wins.':'.')+'</span></li>');
+    if(worst&&worst.delta<=-1)tips.push('<li><small>BIGGEST LETDOWN</small><span><b>'+esc(nick(worst.name))+'</b> '+Math.abs(worst.delta).toFixed(1)+' wins behind their preseason tip'+(worst.nbaW>worst.nbaL?'. Still winning, but tipped for '+worst.line+' wins.':'.')+'</span></li>');
+    return '<article class="ns-portfolio-story"><header><strong>'+esc(r.name)+'</strong><b>'+r.w+'–'+r.l+' <span class="'+(b.total>=0?'positive':'negative')+'">'+net(b.total)+'</span></b></header>'+(words?'<p class="ns-squad-words">'+words.trim()+'</p>':'')+'<ul class="ns-balance">'+lines+'</ul>'+(tips.length?'<ul class="ns-tips">'+tips.join("")+'</ul>':'')+'</article>';
+  }
+
+  // Over 300 team seasons (2014-15 to 2025-26), each point of average scoring
+  // margin was worth 0.029 of winning percentage.
+  const WIN_PCT_PER_POINT=.029;
+  function luckGap(t){
+    const played=t.w+t.l;if(played<10||!Number.isFinite(t.margin))return null;
+    const earned=played*Math.max(0,Math.min(1,.5+t.margin*WIN_PCT_PER_POINT));
+    return {earned,gap:t.w-earned};
+  }
+  function luckLab(rows,recent){
+    const teams=teamNumbers(rows,recent).map(t=>({...t,luck:luckGap(t)})).filter(t=>t.luck&&Math.abs(t.luck.gap)>=1.5);
+    const lucky=teams.filter(t=>t.luck.gap>0).sort((a,b)=>b.luck.gap-a.luck.gap).slice(0,3),unlucky=teams.filter(t=>t.luck.gap<0).sort((a,b)=>a.luck.gap-b.luck.gap).slice(0,3);
+    const card=t=>{
+      const size=Math.abs(t.margin).toFixed(1),scores=size==="0.0"?'dead level on points':t.margin>0?'outscoring opponents by '+size+' a game':'outscored by '+size+' a game';
+      return '<article class="ns-pressure-card" style="'+teamStyle(t.name)+'"><header>'+teamMark(t.name)+'<div><small>'+esc(t.owner)+'</small><strong>'+esc(nick(t.name))+' · '+t.w+'–'+t.l+'</strong></div><b>'+plus(t.luck.gap)+'<small>wins of luck</small></b></header><p>'+scores[0].toUpperCase()+scores.slice(1)+'. That usually earns about '+t.luck.earned.toFixed(0)+' wins, not '+t.w+'.</p></article>';
+    };
+    const group=(title,list,empty)=>'<h4 class="ns-draft-head">'+title+'</h4>'+(list.length?'<div class="ns-pressure-grid">'+list.map(card).join("")+'</div>':'<p class="ns-note">'+empty+'</p>');
+    return '<section class="ns-section ns-feed-block ns-pressure"><div class="ns-section-title"><span class="ns-kicker">LUCKY OR LEGIT?</span><h3>Whose record is telling the truth?</h3><p>Compares each team’s wins with what its scoring usually earns.</p></div>'+
+      group('Better record than they’ve earned',lucky,'No team is clearly riding its luck right now.')+group('Better than their record',unlucky,'No team is clearly unlucky right now.')+
+      '<p class="ns-note">Luck tends to fade. Over 10 past seasons, the 60 luckiest teams won 57% of their first 32 games, then 49% of the rest.</p></section>';
+  }
+
   function numbersLab(rows,games,recent){
-    const ownerForm=rows.map(r=>({r,f:formFor(r.name,recent)}));
+    const ownerForm=rows.map(r=>({r,f:formFor(r)}));
     const ordered=[...ownerForm].sort((a,b)=>b.r.projected-a.r.projected);
     const maxProjected=Math.max(1,...ordered.map(x=>x.r.projected));
     const power=ordered.map((x,i)=>{
       const teams=[...x.r.teams].sort((a,b)=>b.expected-a.expected);
-      return '<article class="ns-power-card" style="--owner:'+colour(x.r.name,rows)+'"><header><b>#'+(i+1)+'</b><strong>'+esc(x.r.name)+'</strong><em>'+x.r.probability.toFixed(1)+'%<small>title chance</small></em></header><div class="ns-power-total"><b>'+x.r.projected.toFixed(1)+'</b><span>projected wins</span></div><div class="ns-power-logos">'+teams.map(t=>teamMark(t.name)).join("")+'</div><div class="ns-visual-track"><i style="width:'+(x.r.projected/maxProjected*100)+'%"></i></div><footer><span>'+x.r.w+'–'+x.r.l+' actual</span><span>'+x.f.w+'–'+x.f.l+' recent</span></footer></article>';
+      return '<article class="ns-power-card" style="--owner:'+colour(x.r.name,rows)+'"><header><b>#'+(i+1)+'</b><strong>'+esc(x.r.name)+'</strong><em>'+x.r.probability.toFixed(1)+'%<small>title chance</small></em></header><div class="ns-power-total"><b>'+x.r.projected.toFixed(1)+'</b><span>projected wins</span></div><div class="ns-power-logos">'+teams.map(t=>teamMark(t.name)).join("")+'</div><div class="ns-visual-track"><i style="width:'+(x.r.projected/maxProjected*100)+'%"></i></div><footer><span>'+x.r.w+'–'+x.r.l+' actual</span><span>'+(x.f.n?x.f.w+'–'+x.f.l+' in teams’ last 10':'')+'</span></footer></article>';
     }).join("");
 
-    const steady=deepData(rows,recent).filter(t=>t.scoredN>=2&&Number.isFinite(t.spread)).sort((a,b)=>a.spread-b.spread).slice(0,10);
-    const maxSpread=Math.max(1,...steady.map(t=>t.spread));
-    const consistency=steady.map((t,i)=>{
-      const stability=Math.max(8,100-t.spread/maxSpread*72);
-      return '<article class="ns-steady-card" style="'+teamStyle(t.name)+'"><header>'+teamMark(t.name)+'<span><small>#'+(i+1)+' STEADIEST</small><strong>'+esc(t.name)+'</strong><em>'+esc(t.owner)+'</em></span><b>'+t.spread.toFixed(1)+'</b></header><div class="ns-visual-track"><i style="width:'+stability+'%"></i></div><footer>Game-to-game margin variation · '+t.scoredN+' scored games</footer></article>';
-    }).join("")||'<p class="ns-note">Consistency appears after teams have at least two scored games.</p>';
-
-    const teamPace=teamNumbers(rows,recent);
-    const portfolio=rows.map(r=>{
-      const teams=[...r.teams].filter(t=>Number.isFinite(t.expected)).sort((a,b)=>b.expected-a.expected),total=teams.reduce((n,t)=>n+t.expected,0);
-      const carrier=teams[0],drag=[...teams].sort((a,b)=>a.expected-b.expected)[0];
-      const pace=teamPace.filter(t=>t.owner===r.name&&Number.isFinite(t.delta)),best=[...pace].sort((a,b)=>b.delta-a.delta)[0],worst=[...pace].sort((a,b)=>a.delta-b.delta)[0];
-      const share=total&&carrier?carrier.expected/total*100:0;
-      const laggard=worst&&worst.delta<0?worst:drag;
-      return {r,carrier,drag:laggard,best,worst,share};
-    });
-    const portfolios=portfolio.map(x=>
-      '<article class="ns-portfolio-story"><header><strong>'+esc(x.r.name)+'</strong><b>'+x.r.projected.toFixed(1)+' projected</b></header><div class="ns-carry-pair"><div class="positive">'+(x.carrier?teamMark(x.carrier.name):'')+'<span><small>CARRYING</small><strong>'+esc(x.carrier?shortTeam(x.carrier.name):"—")+'</strong><em>'+x.share.toFixed(0)+'% of projected total</em></span></div><div class="negative">'+(x.drag?teamMark(x.drag.name):'')+'<span><small>HOLDING YOU BACK</small><strong>'+esc(x.drag?shortTeam(x.drag.name):"—")+'</strong><em>'+(x.worst&&x.worst.delta<0?Math.abs(x.worst.delta).toFixed(1)+' wins below pace':(x.drag?x.drag.expected.toFixed(1)+' projected wins':'No data'))+'</em></span></div></div><footer>'+(x.best&&x.best.delta>0?esc(shortTeam(x.best.name))+' is your best value at +'+x.best.delta.toFixed(1)+' wins versus pace.':'Waiting for a clear outperformer.')+'</footer></article>'
-    ).join("");
+    const portfolios=rows.map(r=>squadStory(r,teamNumbers([r],recent))).join("");
 
     return '<div class="ns-scroll-feed">'+
       '<section class="ns-section ns-feed-block ns-power"><div class="ns-section-title"><span class="ns-kicker">POWER BOARD</span><h3>Who has the strongest forecast?</h3><p>Ranked by projected finish. Title chance is simulated; actual W–L is earned.</p></div><div class="ns-power-grid">'+power+'</div></section>'+
       forecastLab(rows,recent)+
-      '<section class="ns-section ns-feed-block ns-consistency"><div class="ns-section-title"><span class="ns-kicker">STEADY HANDS</span><h3>Which teams are most consistent?</h3><p>Lower game-to-game margin variation ranks higher.</p></div><div class="ns-steady-grid">'+consistency+'</div></section>'+
-      '<section class="ns-section ns-feed-block ns-portfolios"><div class="ns-section-title"><span class="ns-kicker">CARRYING / HOLDING BACK</span><h3>What is shaping every portfolio?</h3><p>The strongest pillar, the weakest link and the team beating its line.</p></div><div class="ns-portfolio-story-grid">'+portfolios+'</div></section>'+
+      '<section class="ns-section ns-feed-block ns-portfolios"><div class="ns-section-title"><span class="ns-kicker">CARRYING / HOLDING BACK</span><h3>Who’s helping, who’s hurting?</h3><p>Wins minus losses for each team. They add up to the owner’s total.</p></div><div class="ns-portfolio-story-grid">'+portfolios+'</div></section>'+
     '</div>';
   }
 
@@ -403,15 +465,9 @@
       const teams=[...r.teams].filter(t=>Number.isFinite(t.expected)).sort((a,b)=>b.expected-a.expected),total=teams.reduce((n,t)=>n+t.expected,0),top=teams[0];
       return '<article class="ns-forecast-row" style="--owner:'+colour(r.name,rows)+'"><header><strong>'+esc(r.name)+'</strong><b>'+r.projected.toFixed(1)+' <small>live forecast</small></b><em class="'+(gap===null?'':gap>=0?'positive':'negative')+'">'+(gap===null?'No baseline':plus(gap)+' vs preseason')+'</em></header><div class="ns-forecast-track" role="img" aria-label="'+esc(r.name)+' projected '+r.projected.toFixed(1)+' wins'+(baseline===null?'':', preseason '+baseline.toFixed(1))+'"><i style="width:'+Math.max(0,r.projected/max*100)+'%"></i>'+(baseline===null?'':'<b style="left:'+baseline/max*100+'%" title="Preseason '+baseline.toFixed(1)+'"></b>')+'</div><div class="ns-forecast-teams">'+teams.map(t=>'<span>'+teamMark(t.name)+'<b>'+t.expected.toFixed(1)+'</b><small>'+esc(shortTeam(t.name))+'</small></span>').join('')+'</div><footer>'+(baseline===null?'Preseason baseline unavailable.':'Preseason '+baseline.toFixed(1)+' wins · ')+(top&&total?esc(shortTeam(top.name))+' supplies '+(top.expected/total*100).toFixed(0)+'% of this squad’s team forecast.':'Team contributions unavailable.')+'</footer></article>';
     }).join('');
-    const finals=[...recent].filter(g=>g.status==='FINAL'&&(g.homeWinner||g.awayWinner)).sort((a,b)=>new Date(b.date)-new Date(a.date));
-    const pulse=rows.map(r=>{
-      const own=new Set(r.teams.map(t=>t.name)),seen=new Set(),results=[];
-      for(const g of finals){const key=g.id||[g.date,g.home,g.away].join('|');if(seen.has(key))continue;seen.add(key);for(const side of ['home','away'])if(own.has(g[side])){const pf=Number(g[side+'Score']),pa=Number(g[(side==='home'?'away':'home')+'Score']);if(Number.isFinite(pf)&&Number.isFinite(pa))results.push({won:!!g[side+'Winner'],pf,pa,team:g[side]});}}
-      const games=results.slice(0,10),n=games.length,margin=n?games.reduce((s,g)=>s+g.pf-g.pa,0)/n:null;
-      return {r,games,n,margin,pf:n?games.reduce((s,g)=>s+g.pf,0)/n:null,pa:n?games.reduce((s,g)=>s+g.pa,0)/n:null};
-    }).sort((a,b)=>(b.margin??-Infinity)-(a.margin??-Infinity));
+    const pulse=rows.map(r=>({r,f:formFor(r)})).sort((a,b)=>(b.f.n?b.f.w/b.f.n:-1)-(a.f.n?a.f.w/a.f.n:-1)||(b.f.margin??-99)-(a.f.margin??-99));
     return '<section class="ns-section ns-feed-block ns-forecast"><div class="ns-section-title"><span class="ns-kicker">FORECAST TRACKER</span><h3>Who’s changing expectations?</h3><p>Coloured bar: current forecast. White marker: preseason. Team numbers show each current team’s projected season wins.</p></div><div class="ns-forecast-grid">'+forecasts+'</div><p class="ns-note">Owner forecasts retain wins earned before trades. Current team totals can differ from the owner total after a swap.</p></section>'+
-      '<section class="ns-section ns-feed-block ns-pulse"><div class="ns-section-title"><span class="ns-kicker">FORM CHECK</span><h3>Who’s winning with authority?</h3><p>Up to ten available scored team results per owner. Early samples can swing quickly.</p></div><div class="ns-pulse-grid">'+pulse.map(x=>'<article class="ns-pulse-card" style="--owner:'+colour(x.r.name,rows)+'"><header><strong>'+esc(x.r.name)+'</strong><b class="'+(x.margin!==null&&x.margin<0?'negative':'positive')+'">'+(x.margin===null?'—':plus(x.margin))+'<small>points per game</small></b></header><div class="ns-result-dots" aria-label="Recent results, oldest to newest">'+[...x.games].reverse().map(g=>'<span class="'+(g.won?'win':'loss')+'" title="'+esc(g.team)+' '+g.pf+'–'+g.pa+'">'+(g.won?'W':'L')+'</span>').join('')+'</div><footer>'+(x.n?x.pf.toFixed(1)+' scored · '+x.pa.toFixed(1)+' allowed<small>'+x.n+' team results · oldest → newest</small>':'No scored results available')+'</footer></article>').join('')+'</div></section>';
+      '<section class="ns-section ns-feed-block ns-pulse"><div class="ns-section-title"><span class="ns-kicker">FORM CHECK</span><h3>Who’s hot right now?</h3><p>Each team’s last 10 games, added together for every owner.</p></div><div class="ns-pulse-grid">'+pulse.map(x=>'<article class="ns-pulse-card" style="--owner:'+colour(x.r.name,rows)+'"><header><strong>'+esc(x.r.name)+(x.f.margin===null?'':'<small>'+plus(x.f.margin)+' points a game this season</small>')+'</strong><b class="'+(!x.f.n?'':x.f.w>=x.f.l?'positive':'negative')+'">'+(x.f.n?x.f.w+'–'+x.f.l:'—')+'<small>teams’ last 10</small></b></header><div class="ns-forecast-teams ns-form-teams">'+[...x.r.teams].filter(t=>t.last10).sort((a,b)=>b.last10.w-a.last10.w||a.last10.l-b.last10.l).map(t=>'<span>'+teamMark(t.name)+'<b>'+t.last10.w+'–'+t.last10.l+'</b><small class="'+(t.streak?.type==="W"?'positive':'negative')+'">'+esc(shortTeam(t.name))+(t.streak?' '+t.streak.type+t.streak.n:'')+'</small></span>').join('')+'</div></article>').join('')+'</div></section>';
   }
 
   function strengthMatrix(rows){
@@ -483,24 +539,23 @@
     const options=selected=>teams.map(t=>'<option value="'+esc(t.name)+'"'+(t.name===selected?' selected':'')+'>'+esc(t.name)+' · '+esc(t.owner)+'</option>').join('');
     const remaining=t=>Math.max(0,82-t.w-t.l),future=t=>Number.isFinite(t.expected)?Math.max(0,t.expected-t.w):null,af=future(a),bf=future(b),delta=af!==null&&bf!==null?bf-af:null;
     const metric=(label,one,two)=>'<tr><th scope="row">'+label+'</th><td>'+one+'</td><td>'+two+'</td></tr>';
-    const form=t=>t.formN?t.form+'–'+(t.formN-t.form)+' ('+t.formN+' games)':'—';
-    return '<div class="ns-trade-controls"><label>Your outgoing team<select data-trade-from>'+options(tradeFrom)+'</select></label><span aria-hidden="true">⇄</span><label>Team you’re considering<select data-trade-to>'+options(tradeTo)+'</select></label></div><div class="ns-trade-result"><div class="ns-trade-badges">'+teamMark(a.name)+'<span>→</span>'+teamMark(b.name)+'</div><strong class="'+(delta!==null&&delta<0?'negative':'positive')+'">'+(delta===null?'Forecast unavailable':plus(delta)+' estimated future wins')+'</strong><p>'+(a.owner===b.owner?'Both teams currently belong to '+esc(a.owner)+'. This is a comparison only.':'For '+esc(a.owner)+' if '+esc(shortTeam(a.name))+' is exchanged for '+esc(shortTeam(b.name))+'.')+' Wins already earned stay with their current owner.</p></div><div class="ns-table-scroll"><table class="ns-table ns-trade-table"><thead><tr><th>Measure</th><th>'+esc(shortTeam(a.name))+'</th><th>'+esc(shortTeam(b.name))+'</th></tr></thead><tbody>'+metric('NBA record',a.w+'–'+a.l,b.w+'–'+b.l)+metric('Remaining games',remaining(a),remaining(b))+metric('Estimated remaining wins',af===null?'—':af.toFixed(1),bf===null?'—':bf.toFixed(1))+metric('Projected season wins',Number.isFinite(a.expected)?a.expected.toFixed(1):'—',Number.isFinite(b.expected)?b.expected.toFixed(1):'—')+metric('Recent form',form(a),form(b))+metric('Recent scoring margin',a.margin===null?'—':plus(a.margin),b.margin===null?'—':plus(b.margin))+'</tbody></table></div><p class="ns-note">A read-only comparison, not a trade proposal. Estimated future wins = current season forecast minus wins already earned. No title-chance change is implied. Remaining fixtures and injuries can change the outlook.</p>';
+    const form=t=>t.formN?t.form+'–'+(t.formN-t.form):'—';
+    return '<div class="ns-trade-controls"><label>Your outgoing team<select data-trade-from>'+options(tradeFrom)+'</select></label><span aria-hidden="true">⇄</span><label>Team you’re considering<select data-trade-to>'+options(tradeTo)+'</select></label></div><div class="ns-trade-result"><div class="ns-trade-badges">'+teamMark(a.name)+'<span>→</span>'+teamMark(b.name)+'</div><strong class="'+(delta!==null&&delta<0?'negative':'positive')+'">'+(delta===null?'Forecast unavailable':plus(delta)+' estimated future wins')+'</strong><p>'+(a.owner===b.owner?'Both teams currently belong to '+esc(a.owner)+'. This is a comparison only.':'For '+esc(a.owner)+' if '+esc(shortTeam(a.name))+' is exchanged for '+esc(shortTeam(b.name))+'.')+' Wins already earned stay with their current owner.</p></div><div class="ns-table-scroll"><table class="ns-table ns-trade-table"><thead><tr><th>Measure</th><th>'+esc(shortTeam(a.name))+'</th><th>'+esc(shortTeam(b.name))+'</th></tr></thead><tbody>'+metric('NBA record',a.w+'–'+a.l,b.w+'–'+b.l)+metric('Remaining games',remaining(a),remaining(b))+metric('Estimated remaining wins',af===null?'—':af.toFixed(1),bf===null?'—':bf.toFixed(1))+metric('Projected season wins',Number.isFinite(a.expected)?a.expected.toFixed(1):'—',Number.isFinite(b.expected)?b.expected.toFixed(1):'—')+metric('Last 10 games',form(a),form(b))+metric('Scoring margin per game',a.margin===null?'—':plus(a.margin),b.margin===null?'—':plus(b.margin))+'</tbody></table></div><p class="ns-note">A read-only comparison, not a trade proposal. Estimated future wins = current season forecast minus wins already earned. No title-chance change is implied. Remaining fixtures and injuries can change the outlook.</p>';
   }
 
   function extraLabs(rows,recent,demo){
-    const teams=deepData(rows,recent),pressure=teams.filter(t=>t.scoredN>=2).sort((a,b)=>b.margin-a.margin).slice(0,12);
-    const cards=pressure.map(t=>{const closeWins=t.close.filter(g=>g.won).length,closeLoss=t.close.length-closeWins,pct=t.n?t.recentRecord:'—';const label=t.margin>5?'WINNING WITH ROOM':t.margin<0&&t.close.length&&closeWins>closeLoss?'CLOSE WINS, THIN MARGINS':t.margin<0?'CHASING BETTER FORM':'FINE MARGINS';return '<article class="ns-pressure-card" style="'+teamStyle(t.name)+'"><header>'+teamMark(t.name)+'<div><small>'+label+'</small><strong>'+esc(shortTeam(t.name))+' · '+esc(t.owner)+'</strong></div><b class="'+(t.margin>=0?'positive':'negative')+'">'+plus(t.margin)+'<small>avg margin</small></b></header><p>'+pct+' recent · '+closeWins+'–'+closeLoss+' in games decided by 5 or fewer · '+t.blowouts+' wins by 15+.</p><small>'+t.scoredN+' scored results. Margin shows performance, not proof of luck.</small></article>'}).join('')||'<p class="ns-note">This section fills after teams have at least two scored results.</p>';
+    const teams=teamNumbers(rows,recent);
+    const day=key=>{const d=new Date(key+'T12:00:00Z');return Number.isFinite(+d)?d.toLocaleDateString('en-AU',{day:'numeric',month:'short',timeZone:'UTC'}):key};
     const snaps=(state.competitionSnapshots||[]).filter(s=>!!s.demo===!!demo&&Array.isArray(s.rows)&&s.rows.length>1&&s.key>='2026-10-21').sort((a,b)=>String(a.key).localeCompare(String(b.key)));
     let biggest=null,closest=null;
     for(const s of snaps){const ranked=s.rows.filter(r=>Number.isFinite(r.projected)).sort((a,b)=>b.projected-a.projected);if(ranked.length<2)continue;const gap=ranked[0].projected-ranked[1].projected,item={gap,first:ranked[0].name,second:ranked[1].name,key:s.key};if(!biggest||gap>biggest.gap)biggest=item;if(!closest||gap<closest.gap)closest=item;}
     const record=(label,value,note)=>'<article class="ns-record-card"><small>'+label+'</small><strong>'+esc(value)+'</strong><p>'+esc(note)+'</p></article>';
     const bestRanks=rows.map(r=>{const ranks=snaps.flatMap(s=>{const ordered=s.rows.filter(x=>Number.isFinite(x.projected)).sort((a,b)=>b.projected-a.projected),entry=ordered.find(x=>x.name===r.name);return entry?[1+ordered.filter(x=>x.projected>entry.projected+.00001).length]:[]});return record(r.name,ranks.length?'#'+Math.min(...ranks):'—','Best saved forecast rank · '+ranks.length+' daily observations')}).join('');
-    let longest=null;const finals=[...recent].filter(g=>g.status==='FINAL'&&(g.homeWinner||g.awayWinner)).sort((a,b)=>new Date(a.date)-new Date(b.date));
-    for(const t of teams){let run=0,best=0;const seen=new Set();for(const g of finals){if(g.home!==t.name&&g.away!==t.name)continue;const key=g.id||[g.date,g.home,g.away].join('|');if(seen.has(key))continue;seen.add(key);run=(g.home===t.name?g.homeWinner:g.awayWinner)?run+1:0;best=Math.max(best,run)}if(best&&(!longest||best>longest.best))longest={...t,best};}
+    const longest=teams.filter(t=>t.streak?.type==='W').sort((a,b)=>b.streak.n-a.streak.n||b.w-a.w)[0],finals=[...recent].filter(g=>g.status==='FINAL'&&(g.homeWinner||g.awayWinner)).sort((a,b)=>new Date(a.date)-new Date(b.date));
     const closeFinish=finals.filter(g=>Number.isFinite(Number(g.homeScore))&&Number.isFinite(Number(g.awayScore))).sort((a,b)=>Math.abs(a.homeScore-a.awayScore)-Math.abs(b.homeScore-b.awayScore))[0];
-    return '<section class="ns-section ns-feed-block ns-pressure"><div class="ns-section-title"><span class="ns-kicker">HOT OR JUST SQUEAKING BY?</span><h3>Look beyond the win column.</h3><p>Scoring margin, close games and comfortable wins. These cover the available recent results.</p></div><div class="ns-pressure-grid">'+cards+'</div></section>'+
+    return luckLab(rows,recent)+
       '<section class="ns-section ns-feed-block ns-trade"><div class="ns-section-title"><span class="ns-kicker">TRADE LENS</span><h3>Is the swap worth a look?</h3><p>Compare the wins still ahead. Your banked wins stay yours.</p></div><div id="nsTradeLens">'+tradeLens(rows,recent)+'</div></section>'+
-      '<section class="ns-section ns-feed-block ns-records"><div class="ns-section-title"><span class="ns-kicker">THE RECORD SHELF</span><h3>A little competition history.</h3><p>Recorded daily forecasts and available game results. This is not a complete season archive.</p></div><div class="ns-record-grid">'+record('BIGGEST SAVED FORECAST LEAD',biggest?plus(biggest.gap)+' wins':'—',biggest?biggest.first+' over '+biggest.second+' · '+biggest.key:'Needs saved forecasts')+record('CLOSEST SAVED FORECAST RACE',closest?closest.gap.toFixed(1)+' wins':'—',closest?closest.first+' / '+closest.second+' · '+closest.key:'Needs saved forecasts')+record('BEST TEAM RUN IN LOADED RESULTS',longest?shortTeam(longest.name)+' · '+longest.best+'W':'—',longest?longest.owner+' · consecutive wins within available results':'No winning run in loaded results')+record('CLOSEST LOADED FINAL',closeFinish?Math.abs(closeFinish.homeScore-closeFinish.awayScore)+' points':'—',closeFinish?shortTeam(closeFinish.away)+' '+closeFinish.awayScore+'–'+closeFinish.homeScore+' '+shortTeam(closeFinish.home):'Needs a scored final')+bestRanks+'</div></section>';
+      '<section class="ns-section ns-feed-block ns-records"><div class="ns-section-title"><span class="ns-kicker">THE RECORD SHELF</span><h3>A little competition history.</h3><p>From the forecasts saved each day this season.</p></div><div class="ns-record-grid">'+record('BIGGEST SAVED FORECAST LEAD',biggest?plus(biggest.gap)+' wins':'—',biggest?biggest.first+' over '+biggest.second+' · '+day(biggest.key):'Needs saved forecasts')+record('CLOSEST SAVED FORECAST RACE',closest?closest.gap.toFixed(1)+' wins':'—',closest?closest.first+' / '+closest.second+' · '+day(closest.key):'Needs saved forecasts')+record('LONGEST ACTIVE WINNING RUN',longest?shortTeam(longest.name)+' · '+longest.streak.n+' wins':'—',longest?longest.owner+' · still going':'No team is on a winning run')+record('CLOSEST FINISH, LAST FEW DAYS',closeFinish?Math.abs(closeFinish.homeScore-closeFinish.awayScore)+' points':'—',closeFinish?shortTeam(closeFinish.away)+' '+closeFinish.awayScore+'–'+closeFinish.homeScore+' '+shortTeam(closeFinish.home):'Needs a scored final')+bestRanks+'</div></section>';
   }
 
   function bindTradeLens(root,rows,recent){
@@ -516,7 +571,7 @@
     const root=document.getElementById("nerdStudio");if(!root)return;
     document.getElementById("nerdClassic")?.remove();
     root.innerHTML=numbersLab(rows,games,recent)+
-      '<section class="ns-section ns-bargain" id="nsBestValue"><div class="ns-section-title"><span class="ns-kicker">DRAFT ECONOMICS · PAID PICKS</span><h3>Who got the best value?</h3></div><div id="nsBestValueBody">'+bestValueLab(rows)+'</div></section>'+
+      '<section class="ns-section ns-bargain" id="nsBestValue"><div class="ns-section-title"><span class="ns-kicker">DRAFT ECONOMICS</span><h3>Who got the best value?</h3></div><div id="nsBestValueBody">'+bestValueLab(rows)+'</div></section>'+
       extraLabs(rows,recent,demo)+
       '<section class="ns-section ns-momentum"><div class="ns-section-title"><span class="ns-kicker">OWNER MOMENTUM</span><h3>Every twist. Every contender.</h3></div>'+historyChart(rows,demo,root.clientWidth||960)+'</section>'+
       '<section class="ns-section" id="nsTeamLab"><div class="ns-section-title"><span class="ns-kicker">EXPECTATION TRACKER</span><h3>Who’s beating the line?</h3></div><div id="nsValueContent">'+performanceLab(rows,recent)+'</div></section>'+
@@ -559,6 +614,6 @@
     if(button){button.textContent=classic?"New view":"Classic view";button.setAttribute("aria-pressed",String(classic))}
     if(!classic&&latest)render(latest.rows,latest.games,latest.recent,latest.demo);
   }
-  window.cvNerdStudio={render,toggle,renderCompetitionBrief};
+  window.cvNerdStudio={render,toggle,renderCompetitionBrief,math:{squadBalance,luckGap,priceLine,draftBoard,formFor}};
   window.addEventListener('cv-news-ready',()=>{const ctx=briefContext;if(ctx)renderCompetitionBrief(ctx.rows,ctx.recent,ctx.demo)});
 })();
