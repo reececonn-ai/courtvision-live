@@ -212,6 +212,44 @@ async function cachedNblResponse(request, upstreamUrl, ttl, ctx, bypass = false)
   return response;
 }
 
+// ---- League protection -------------------------------------------------------
+// The browser app keeps the league in state.sharedSnapshot.draft. These helpers
+// let the room refuse saves that would lose drafted teams or newer changes.
+const LEAGUE_TEAMS = 30;
+const BACKUPS_KEPT = 30;
+
+function draftedCount(state) {
+  const assignments = state?.sharedSnapshot?.draft?.assignments || state?.assignments || {};
+  return Object.keys(assignments).length;
+}
+
+// Returns a reason to refuse the save, or "" when it is safe.
+export function saveProblem(current, body) {
+  const before = draftedCount(current);
+  const after = draftedCount({ ...current, ...body.state });
+  if (body.baseVersion === undefined) {
+    // Pages loaded before this protection existed do not say which version they edited.
+    return before >= LEAGUE_TEAMS ? "This page is out of date. Refresh it to make changes." : "";
+  }
+  if (Number(body.baseVersion) !== Number(current.version)) return "The league changed on another device first.";
+  if (before - after > 1 && body.reset !== true) return "That save would remove drafted teams.";
+  return "";
+}
+
+function cleanRenames(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 12)
+    .map(pair => [String(pair?.[0] || "").slice(0, 80), String(pair?.[1] || "").slice(0, 80)])
+    .filter(([from, to]) => from && to && from !== to);
+}
+
+export function renameHistory(list, renames) {
+  const names = new Map(renames);
+  return (Array.isArray(list) ? list : []).map(day => ({
+    ...day,
+    rows: (day.rows || []).map(row => names.has(row.name) ? { ...row, name: names.get(row.name) } : row),
+  }));
+}
+
 function defaultState(room) {
   return {
     version: 1,
@@ -259,7 +297,7 @@ export class DraftRoom {
     if (!upstream.ok) throw new Error("Standings HTTP " + upstream.status);
     const data = await upstream.json();
     const records = parseNbaStandingsForHistory(data);
-    if (Object.keys(records).length < 24) throw new Error("Incomplete standings snapshot");
+    if (Object.keys(records).length < LEAGUE_TEAMS) throw new Error("Incomplete standings snapshot");
     const snapshot = {
       key: sydneyDateKey(),
       at: new Date().toISOString(),
@@ -316,6 +354,23 @@ export class DraftRoom {
     }
 
     return this.stateCache;
+  }
+
+  // Keep the league as it was before the first change of each day, and before
+  // every reset or restore, so a mistake can always be undone from Settings.
+  async backup(current, reason = "") {
+    if (!draftedCount(current)) return;
+    const day = sydneyDateKey();
+    const key = "backup:" + (reason ? new Date().toISOString() + " " + reason : day);
+    if (!reason) {
+      if (this.backupDay === day) return;
+      this.backupDay = day;
+      if (await this.ctx.storage.get(key)) return;
+    }
+    await this.ctx.storage.put(key, { savedAt: new Date().toISOString(), reason: reason || "daily", state: current });
+    const keys = [...(await this.ctx.storage.list({ prefix: "backup:" })).keys()].sort();
+    const old = keys.slice(0, Math.max(0, keys.length - BACKUPS_KEPT));
+    if (old.length) await this.ctx.storage.delete(old);
   }
 
   async save(next) {
@@ -399,6 +454,27 @@ export class DraftRoom {
       return json({ ok: false, error: "Method not allowed" }, 405);
     }
 
+    if (url.pathname.endsWith("/backups") && request.method === "GET") {
+      const entries = [...(await this.ctx.storage.list({ prefix: "backup:" })).entries()];
+      return json({
+        ok: true,
+        backups: entries.sort((a, b) => String(b[1].savedAt).localeCompare(String(a[1].savedAt))).map(([key, b]) => ({
+          key, savedAt: b.savedAt, reason: b.reason, teams: draftedCount(b.state),
+          lastAction: String(b.state?.sharedSnapshot?.draft?.lastAction || "").slice(0, 120),
+        })),
+      });
+    }
+
+    if (url.pathname.endsWith("/restore") && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      const key = String(body?.key || "");
+      const saved = key.startsWith("backup:") ? await this.ctx.storage.get(key) : null;
+      if (!saved?.state) return json({ ok: false, error: "That backup no longer exists" }, 404);
+      const current = await this.state(room);
+      await this.backup(current, "before restore");
+      return json({ ok: true, state: await this.save({ ...saved.state, room, version: current.version }) });
+    }
+
     if (request.method === "GET") {
       return json({ ok: true, state: await this.state(room) });
     }
@@ -408,18 +484,40 @@ export class DraftRoom {
       try { body = await request.json(); }
       catch (_) { return json({ ok: false, error: "Invalid JSON" }, 400); }
 
-      if (!body || typeof body.state !== "object" || Array.isArray(body.state)) {
+      if (!body || !body.state || typeof body.state !== "object" || Array.isArray(body.state)) {
         return json({ ok: false, error: "Expected { state: {...} }" }, 400);
       }
 
       const current = await this.state(room);
-      return json({ ok: true, state: await this.save({ ...current, ...body.state, room }) });
+      const problem = saveProblem(current, body);
+      if (problem) return json({ ok: false, error: problem, state: current }, 409);
+      await this.backup(current, body.reset === true ? "before reset" : "");
+
+      const next = { ...current, ...body.state, room, version: current.version };
+      const renames = cleanRenames(body.renames);
+      const draft = next.sharedSnapshot?.draft;
+      // Daily standings history is kept by the room, so ordinary saves leave it out.
+      if (draft && !Array.isArray(draft.competitionSnapshots)) {
+        const history = current.sharedSnapshot?.draft?.competitionSnapshots;
+        if (Array.isArray(history)) draft.competitionSnapshots = history;
+      }
+      if (renames.length) {
+        if (draft?.competitionSnapshots) draft.competitionSnapshots = renameHistory(draft.competitionSnapshots, renames);
+        const rich = await this.ctx.storage.get("competitionHistory");
+        if (Array.isArray(rich)) await this.ctx.storage.put("competitionHistory", renameHistory(rich, renames));
+      }
+      const saved = await this.save(next);
+      return json(body.baseVersion === undefined ? { ok: true, state: saved } : { ok: true, version: saved.version });
     }
 
     if (request.method === "POST" && url.pathname.endsWith("/reset")) {
-      const fresh = defaultState(room);
-      fresh.version = 0;
-      return json({ ok: true, state: await this.save(fresh) });
+      const body = await request.json().catch(() => null);
+      const current = await this.state(room);
+      if (draftedCount(current) && body?.confirm !== room) {
+        return json({ ok: false, error: "This room has drafted teams. Use Settings in the main app to reset it." }, 409);
+      }
+      await this.backup(current, "before reset");
+      return json({ ok: true, state: await this.save({ ...defaultState(room), version: current.version }) });
     }
 
     return json({ ok: false, error: "Method not allowed" }, 405);
