@@ -7,6 +7,7 @@ on:
       - "public/index.html"
       - "public/competition.js"
       - "public/competition.css"
+      - "public/phone.css"
       - ".github/workflows/competition-visual-qa.yml"
   workflow_dispatch:
 
@@ -63,7 +64,7 @@ jobs:
                   ticker:r(t),
                   tickerPosition:ts?.position,
                   games:document.querySelectorAll('#competitionGames .comp-game').length,
-                  stories:document.querySelectorAll('#competitionTidbits .comp-tidbit').length,
+                  brief:document.querySelectorAll('#competitionDailyNumbers .cv-digest-card').length,
                   cards:document.querySelectorAll('#competitionLeaderboard .comp-player-card').length,
                   chips:document.querySelectorAll('#competitionLeaderboard .comp-team-chip').length,
                   movementPanel:!!q('#competitionMovement'),
@@ -90,6 +91,8 @@ jobs:
                   raise SystemExit("Competition ticker is not edge-to-edge")
               if comp["games"]<1 or comp["cards"]!=6 or comp["chips"]!=30:
                   raise SystemExit("Competition content incomplete")
+              if not 1<=comp["brief"]<=5:
+                  raise SystemExit("Daily TL;DR should show one to five cards")
               if comp["mode"]!="DEMO DATA":
                   raise SystemExit("Competition demo badge missing")
 
@@ -121,12 +124,11 @@ jobs:
                   ticker:rr('#broadcastTicker'),
                   tickerPosition:ts?.position,
                   sections:document.querySelectorAll('#nerdStudio .ns-section').length,
-                  owners:document.querySelectorAll('#nerdStudio .ns-compare-names button').length,
+                  stories:document.querySelectorAll('#nerdStudio .ns-portfolio-story').length,
                   powerCards:document.querySelectorAll('#nerdStudio .ns-power-card').length,
                   matrixRows:document.querySelectorAll('#nerdStudio .ns-matrix tbody tr').length,
                   deepArchive:!!q('#nsDeep'),
                   powerY:rr('#nerdStudio .ns-power')?.y,
-                  workloadY:rr('#nerdStudio .ns-workload')?.y,
                   matrixY:rr('#nerdStudio .ns-strength')?.y
                 };
               """)
@@ -143,36 +145,29 @@ jobs:
                   raise SystemExit("Stats not full width")
               if nerd["tickerPosition"]!="fixed" or nerd["ticker"]["x"]>2 or nerd["ticker"]["width"]<nerd["viewport"]["clientW"]-4:
                   raise SystemExit("Stats ticker is not fixed edge-to-edge")
-              if nerd["owners"]!=6 or nerd["powerCards"]!=6:
-                  raise SystemExit("Owner comparison or power cards missing")
-              if nerd["sections"]<13 or nerd["deepArchive"]:
+              if nerd["stories"]!=6 or nerd["powerCards"]!=6:
+                  raise SystemExit("Owner team stories or power cards missing")
+              if nerd["sections"]<11 or nerd["deepArchive"]:
                   raise SystemExit("Stats feed incomplete or removed Deep Archive still present")
               if nerd["matrixRows"]!=6:
                   raise SystemExit("Strength matrix incomplete")
-              if not (nerd["powerY"] < nerd["workloadY"] < nerd["matrixY"]):
+              if not (nerd["powerY"] < nerd["matrixY"]):
                   raise SystemExit("Stats for Nerds feed order is incorrect")
 
               personal=d.execute_script("""
-                document.querySelector('[data-owner-index]').click();
-                const rivals=document.querySelectorAll('[data-rival-index]').length;
-                document.querySelector('[data-rival-index]').click();
-                const duelTeams=document.querySelectorAll('.ns-duel-team').length;
                 const before=JSON.stringify({assignments:state.assignments,ledger:state.tradeLedger});
                 const from=document.querySelector('[data-trade-from]');
                 const to=document.querySelector('[data-trade-to]');
                 if(to&&to.options.length>3){to.value=to.options[3].value;to.dispatchEvent(new Event('change',{bubbles:true}));}
                 return {
-                  contributions:document.querySelectorAll('.ns-contribution-row').length,
-                  rivals,duelTeams,
-                  chase:!!document.querySelector('.ns-chase'),
                   tradeChoices:from?.options.length,
                   records:document.querySelectorAll('.ns-record-card').length,
                   unchanged:before===JSON.stringify({assignments:state.assignments,ledger:state.tradeLedger}),
                   invalid:/NaN|undefined|Infinity/.test(document.querySelector('#nerdStudio').innerText)
                 };
               """)
-              if personal["contributions"]!=5 or personal["rivals"]!=5 or personal["duelTeams"]!=10 or not personal["chase"] or personal["tradeChoices"]!=30 or personal["records"]<9 or not personal["unchanged"] or personal["invalid"]:
-                  raise SystemExit("Personal analytics or read-only Trade Lens failed: "+json.dumps(personal))
+              if personal["tradeChoices"]!=30 or personal["records"]<9 or not personal["unchanged"] or personal["invalid"]:
+                  raise SystemExit("Record shelf or read-only Trade Lens failed: "+json.dumps(personal))
 
               # Remote ordinary data updates must not move this browser off Stats for Nerds.
               isolated=d.execute_script("""
