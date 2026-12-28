@@ -5519,7 +5519,8 @@ function cvMergeCompetitionSnapshots(localList,remoteList){
     const prev=map.get(k);
     const prevAt=Date.parse(prev?.at||0)||0;
     const nextAt=Date.parse(s.at||0)||0;
-    if(!prev||nextAt>=prevAt)map.set(k,JSON.parse(JSON.stringify(s)));
+    const older=(Number(s.model)||1)<(Number(prev?.model)||1),newer=(Number(s.model)||1)>(Number(prev?.model)||1);
+    if(!prev||newer||(!older&&nextAt>=prevAt))map.set(k,JSON.parse(JSON.stringify(s)));
   }
   return [...map.values()]
     .sort((a,b)=>(Date.parse(a.at||0)||0)-(Date.parse(b.at||0)||0))
@@ -7295,7 +7296,8 @@ setTimeout(cvStartSync,80);
 </script>
 <script src="/daily-availability.js?v=4"></script>
 <script src="/nbl-hub.js?v=11"></script>
-<script src="/competition.js?v=comp64"></script>
+<script src="/season-model.js?v=1"></script>
+<script src="/competition.js?v=comp65"></script>
 <script src="/trades.js?v=3"></script>
 <script src="/nerd-studio.js?v=35"></script>
 <script src="/nba-insights.js?v=1"></script>
