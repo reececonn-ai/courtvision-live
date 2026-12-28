@@ -21,50 +21,9 @@
     const type=/INJURY|ROSTER/.test(a.category||"")?a.category:"NBA NEWS";
     const date=a.published?new Date(a.published):null;
     const stamp=date&&!isNaN(+date)?date.toLocaleDateString("en-AU",{day:"numeric",month:"short"}):"";
-    return '<a class="cv-news-item" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'"><span class="cv-news-tag">'+esc(type)+'</span><strong>'+esc(a.headline)+'</strong><small>ESPN'+(stamp?" · "+esc(stamp):"")+' · READ ORIGINAL ↗</small></a>';
+    return '<a class="cv-news-item" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'"><span class="cv-news-tag">'+esc(type)+'</span><strong>'+esc(a.headline)+'</strong><small>'+esc(sourceName(a.url))+(stamp?" · "+esc(stamp):"")+' · READ ORIGINAL ↗</small></a>';
   }
 
-  function relatedTeams(a){
-    if(typeof TEAM_DATA==="undefined")return [];
-    const matches=TEAM_DATA.filter(t=>{
-      const tags=a.teams||[];
-      if(tags.some(tag=>tag.name?.toLowerCase()===t[0].toLowerCase()||(tag.id&&typeof espnTeamId==="function"&&String(espnTeamId(t[0]))===tag.id)))return true;
-      const headline=String(a.headline||'').split(/\b(?:vs\.?|against|return to)\b/i)[0];
-      if(headline.toLowerCase().includes(t[0].toLowerCase()))return true;
-      const nickname=t[0].split(" ").at(-1);
-      return new RegExp("\\b"+nickname+"\\b","i").test(headline);
-    });
-    const order=t=>{const index=(a.teams||[]).findIndex(tag=>tag.name?.toLowerCase()===t[0].toLowerCase()||(tag.id&&typeof espnTeamId==='function'&&String(espnTeamId(t[0]))===tag.id));return index<0?99:index};
-    return matches.sort((a,b)=>order(a)-order(b));
-  }
-  function ownerLabels(a){
-    return relatedTeams(a).map(t=>{const owner=typeof state!=="undefined"?state.assignments?.[t[0]]?.player:null;return owner?'<span style="--news-team:'+esc(t[2]||"#55b7ff")+'">'+esc(t[1])+' · '+esc(owner)+'</span>':""}).filter(Boolean).join("");
-  }
-  function editorialCard(a,lead=false){
-    const date=new Date(a.published||"");
-    const stamp=Number.isFinite(date.getTime())?new Intl.DateTimeFormat("en-AU",{timeZone:"Australia/Sydney",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(date):"";
-    const image=/^https:\/\/(?:[a-z0-9-]+\.)*espncdn\.com\//i.test(a.image||"")?a.image:"";
-    const labels=ownerLabels(a);
-    const teams=relatedTeams(a).slice(0,2);
-    const fallback=teams.length?'<div class="cv-news-logo-fallback">'+teams.map(t=>'<img src="'+esc(logoUrl(t[1]))+'" alt="'+esc(t[0])+'" loading="lazy" onerror="this.remove()">').join("")+'</div>':'<div class="cv-news-logo-fallback"><img src="https://a.espncdn.com/i/teamlogos/leagues/500/nba.png" alt="NBA" loading="lazy"></div>';
-    return '<a class="cv-editorial-story '+(lead?'is-lead':'')+'" href="'+esc(a.url)+'" target="_blank" rel="noopener noreferrer"><div class="cv-editorial-media">'+fallback+(image?'<img src="'+esc(image)+'" alt="" loading="'+(lead?'eager':'lazy')+'" onerror="this.remove()">':'')+'</div><div class="cv-editorial-copy"><span class="cv-editorial-category">'+esc(a.category||"NBA NEWS")+'</span><h3>'+esc(a.headline)+'</h3>'+(false&&a.summary?'<p>'+esc(a.summary)+'</p>':'')+(labels?'<div class="cv-owner-labels">'+labels+'</div>':'')+'<small>ESPN'+(stamp?' · '+esc(stamp)+' Sydney':'')+' · Read original ↗</small></div></a>';
-  }
-
-  function competitionUpdate(a){
-    const h=String(a.headline||"");
-    const action=/\b(?:trad(?:e|es|ed)|waiv(?:e|es|ed)|sign(?:s|ed|ing)?|re-sign(?:s|ed)?|acquir(?:e|es|ed)|releas(?:e|es|ed)|contract|extension|ruled out|questionable|doubtful|suspend(?:s|ed|ing)?|suspension|banned|surgery|out for|out indefinitely|return(?:s|ing)? to (?:play|lineup))\b/i.test(h);
-    const commentary=/\b(?:rumou?r|mock|rankings?|grades?|predictions?|power rankings|could|should|might|trade ideas|trade targets|best|worst|signs of)\b/i.test(h);
-    const assigned=typeof state!=="undefined"?Object.keys(state.assignments||{}).length:0;
-    const owned=!assigned||relatedTeams(a).some(t=>state.assignments?.[t[0]]);
-    return action&&!commentary&&owned;
-  }
-  async function morning(){
-    const el=document.getElementById("cvMorningNews");if(!el)return;
-    const list=await getNews();
-    const ranked=list.filter(competitionUpdate).sort((a,b)=>Number(!!ownerLabels(b))-Number(!!ownerLabels(a))||(Date.parse(b.published)||0)-(Date.parse(a.published)||0));
-    el.innerHTML=ranked.length?'<div class="cv-editorial-grid">'+editorialCard(ranked[0],true)+'<div class="cv-editorial-support">'+ranked.slice(1,4).map(a=>editorialCard(a)).join("")+'</div></div>'+(ranked.length>4?'<details class="cv-more-news"><summary>More roster updates ('+(ranked.length-4)+')</summary><div class="cv-extra-headlines">'+ranked.slice(4).map(a=>editorialCard(a)).join("")+'</div></details>':''):'<p class="cv-news-status">No new roster or availability updates for your competition in the current feed.</p>';
-
-  }
   async function team(){
     const el=document.getElementById("cvTeamNews");if(!el)return;
     const name=document.getElementById("mastheadName")?.textContent?.trim()||"";
@@ -79,21 +38,52 @@
   const original=window.openTeamFromHub;
   if(typeof original==="function")window.openTeamFromHub=function(name){original(name);queueMicrotask(team)};
   const originalRefresh=window.refreshCompetitionBoard;
-  if(typeof originalRefresh==="function")window.refreshCompetitionBoard=function(force){const result=originalRefresh(force);if(force){last=0;void morning()}return result};
-  const originalCompetition=window.openCompetitionBoard;
-  if(typeof originalCompetition==="function")window.openCompetitionBoard=function(){originalCompetition();void morning()};
-  window.addEventListener("load",morning,{once:true});
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()-last>TTL){morning();team()}});
+  if(typeof originalRefresh==="function")window.refreshCompetitionBoard=function(force){const result=originalRefresh(force);if(force)last=0;return result};
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()-last>TTL)team()});
+  const NICKNAMES={"76ers":"76ers|Sixers","Cavaliers":"Cavaliers|Cavs","Mavericks":"Mavericks|Mavs","Timberwolves":"Timberwolves|Wolves","Blazers":"Blazers"};
+  const nickname=name=>name.split(" ").at(-1);
+  const mentions=(text,name)=>new RegExp("\\b(?:"+(NICKNAMES[nickname(name)]||nickname(name))+")\\b").test(text);
+  // The teams a story is about. An opponent ("vs. Magic", "Hawks matchup") is not one of them.
+  function relatedTeams(a){
+    if(typeof TEAM_DATA==="undefined")return [];
+    const headline=String(a.headline||"").replace(/\b(?:vs\.?|versus|against|at|facing|loss to|win over|return to)\s+(?:the\s+)?(?:[A-Z0-9][\w']*\s?)+/g," ").replace(/\b(?:Trail )?[A-Z0-9][\w']*\s+(?:matchup|game|clash|contest|rematch|opener)\b/g," ");
+    const tags=a.teams||[],index=t=>tags.findIndex(tag=>tag.name?.toLowerCase()===t[0].toLowerCase()||(tag.id&&typeof espnTeamId==="function"&&String(espnTeamId(t[0]))===tag.id));
+    const named=TEAM_DATA.filter(t=>mentions(headline,t[0])).sort((x,y)=>headline.search(nickname(x[0]))-headline.search(nickname(y[0])));
+    const tagged=TEAM_DATA.filter(t=>index(t)>=0).sort((x,y)=>index(x)-index(y));
+    if(named.length)return named.length<=3?named:[];
+    return tagged.length<=3?tagged.slice(0,1):[];
+  }
+  // Only real events get a label. Opinion, quotes, previews, recaps and fantasy tips return null.
   function newsKind(a){
-    const headline=String(a.headline||''),text=headline+' '+String(a.summary||'');
-    if(/fantasy|betting|mock draft|power rankings|trade ideas|trade targets|retrospective|winners and losers|NBA buzz:|what .*injuries mean/i.test(headline))return null;
-    if(/\b(?:trad(?:e|es|ed|ing)|deal|interest|talks)\b/i.test(text)&&/rumou?r|trade request|trade talks|in talks|explor|interested|interest in|discuss|consider/i.test(text))return 'TRADE WATCH · UNCONFIRMED';
-    if(/\b(?:suspend(?:s|ed|ing)?|suspension|banned)\b/i.test(headline))return 'SUSPENSION';
-    if(/\b(?:debut|first (?:NBA |career |season )?start|starting (?:five|lineup)|will start|to start|starts tonight|upgrad\w*.*available|cleared to (?:play|return)|return\w* to (?:play|lineup|action)|available (?:tonight|vs\.?|against|to play))\b/i.test(headline))return 'LINEUP & RETURNS';
-    if(/injur|fractur|torn|tear\b|sprain|strain|surgery|rul(?:e[ds]?|ing) out|out (?:for|at least|indefinitely|tonight|vs\.?|against)|miss(?:es|ing)? (?:time|tonight|\w+ game|\w+ weeks)|will not play|won't play|questionable|doubtful|sidelined|stretcher|taken off|helped off|knee swelling|plantar fasciitis/i.test(headline)||/will (?:miss|not play)|has (?:a |an )?(?:strained|sprained|torn)|ruled out|out (?:for|at least|indefinitely)|undergo.*surgery/i.test(String(a.summary||'')))return 'INJURY & AVAILABILITY';
-    if(/\b(?:trad(?:e|es|ed)|waiv(?:e|es|ed)|acquir(?:e|es|ed)|releas(?:e|es|ed)|suspend(?:s|ed|ing)?|suspension|banned|signs?|signed|re-signs?)\b/i.test(headline))return 'ROSTER NEWS';
+    const h=String(a.headline||"");
+    if(/fantasy|betting|\bbets?\b|\bodds\b|mock|rankings?\b|ranking |grad(?:e|es|ing)\b|predict|expert picks|trade ideas|trade targets|winners and losers|highlights|\bbest\b|\bworst\b|gift|\bwhy\b|\bwhat\b|\bhow\b|\bwhich\b|reasons|report card|power \w+|buzz:|rumou?rs:|\breflects?\b|\bresponds?\b|\bresponse\b|\bexplains?\b|\btalks (?:up|about)\b|\bsays?\b|\btells?\b|look(?:s|ing)? back|:\s*['"‘“]/i.test(h))return null;
+    if(/\bsuspen(?:d|ds|ded|sion)\b|\bbanned\b/i.test(h))return "SUSPENSION";
+    if(/trade request|requests? (?:a )?trade|trade talks|in talks|exploring|interested in|interest in|could be traded|on the trade block|rumou?r/i.test(h))return "RUMOUR";
+    if(/\breturn(?:s|ed|ing)? (?:to|from|for|vs|against|tonight)\b(?! (?:L\.?A|home|court))|\bin return from\b|cleared to (?:play|return)|activated|upgraded to|(?:will|to|set to|expected to) (?:return|play|make (?:his )?(?:season )?debut)\b|season debut|back in (?:the )?lineup/i.test(h)&&!/\bnot (?:expected|cleared|ready)|won't|\bno (?:timetable|return)/i.test(h))return "BACK IN ACTION";
+    if(/injur|fractur|\btorn\b|\btear\b|sprain|strain|surgery|concussion|rul(?:e|es|ed|ing) out|\b(?:is |remains |listed )?out (?:for|at least|indefinitely|tonight|vs\.?|against|with)|(?:to|will|could|may|expected to) miss\b|\bmiss(?:es|ing)? (?:time|\w+ (?:games?|weeks?|months?))|sit(?:s|ting)? out|sidelined|questionable|doubtful|won't play|will not play|day-to-day|exits?\b|leaves game|stretcher|helped off/i.test(h))return "INJURY";
+    if(/\btrade(?:s|d)?\b|\bacquir(?:e|es|ed)\b/i.test(h)&&!/\bdeadline\b/i.test(h))return "TRADE";
+    if(/\b(?:signs?|signed|re-signs?|waives?|waived|released?|releases|claims?|claimed)\b|agree(?:s|d)? to|extension|buyout/i.test(h))return "ROSTER MOVE";
     return null;
   }
-  window.cvNews={getNews,relatedTeams,newsKind,sourceName};
+  // How much a story could change results, 0 to 100, and whether it is only about one game.
+  function severity(a,kind){
+    const text=String(a.headline||"")+" "+String(a.summary||"").split(/\.\s/)[0],h=String(a.headline||"");
+    if(kind==="INJURY"){
+      if(/season.ending|rest of (?:the )?season|out for (?:the )?(?:season|year)|torn (?:acl|achilles)|achilles tear/i.test(text))return {severity:100,oneGame:false};
+      if(/surgery|indefinitely|\btorn\b|fractur|\bmonths?\b/i.test(text))return {severity:88,oneGame:false};
+      if(/\bweeks?\b|multiple games|\b(?:two|three|four|five|six|seven|eight|nine|ten|\d+)(?: more)? games\b/i.test(text))return {severity:78,oneGame:false};
+      if(/\bexit|leaves|stretcher|helped off|carried off/i.test(h))return {severity:66,oneGame:false};
+      if(/questionable|day-to-day/i.test(h))return {severity:40,oneGame:true};
+      return {severity:58,oneGame:/\bvs\b|against|tonight|matchup|\bgame\b|rul(?:e|es|ed) out|sit(?:s|ting)? out/i.test(h)};
+    }
+    if(kind==="BACK IN ACTION")return {severity:52,oneGame:false};
+    return {severity:{SUSPENSION:80,TRADE:85,"ROSTER MOVE":48,RUMOUR:30}[kind]||0,oneGame:false};
+  }
+  // Names in a headline, used to spot two reports about the same player.
+  function nameWords(a){
+    const teams=new Set((typeof TEAM_DATA==="undefined"?[]:TEAM_DATA).flatMap(t=>t[0].split(" ").concat((NICKNAMES[nickname(t[0])]||"").split("|"))));
+    return [...new Set(String(a.headline||"").replace(/['’]s?\b/g,"").match(/\b[A-Z][\wÀ-ž-]{3,}/g)||[])].filter(w=>!teams.has(w)&&!/^(?:Sources?|Reports?|Star|Guard|Forward|Center|Coach|Christmas|Day|Game|With|After|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(w));
+  }
+  window.cvNews={getNews,relatedTeams,newsKind,severity,nameWords,sourceName};
   window.dispatchEvent(new Event('cv-news-ready'));
 })();
