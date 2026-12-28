@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>NBA TEAM DRAFT DAY</title>
-<link rel="stylesheet" href="/competition.css?v=comp89">
+<link rel="stylesheet" href="/competition.css?v=comp90">
 <link rel="stylesheet" href="/nbl-hub.css?v=10">
 <style>
 :root{
@@ -4474,6 +4474,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 .presentation-tools{display:none!important}
 </style>
 <link rel="stylesheet" href="/phone.css?v=2">
+<link rel="stylesheet" href="/nerds.css?v=1">
 </head>
 <body>
 <div class="noise"></div><div class="scanlines"></div><div class="flash" id="flash"></div>
@@ -4940,89 +4941,12 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
       <div class="nerd-shell" style="width:100%!important;max-width:none!important;margin:0!important"><nav class="competition-hub-tabs" aria-label="Competition navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" class="active" aria-current="page" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()" aria-label="Settings — rename competition participants">SETTINGS</button></nav>
         <header class="nerd-topbar">
           <div>
-            <div class="nerd-eyebrow">COURTVISION DEEP CUTS · VERIFIED FROM COMPETITION DATA</div>
             <h2>STATS FOR NERDS</h2>
-            <p id="nerdStatus">Loading the unnecessarily specific stuff…</p>
+            <p id="nerdStatus" role="status">Loading the numbers…</p>
           </div>
-          <div class="nerd-actions">
-            <button class="comp-icon-btn" onclick="refreshStatsForNerds(true)">REFRESH</button>
-            
-            
-          </div>
+          <button type="button" class="nx-refresh" onclick="refreshStatsForNerds(true)" aria-label="Refresh the numbers">↻</button>
         </header>
-
-        <div id="nerdStudio" aria-label="Competition analysis"><p class="ns-note">Loading competition analysis…</p></div>
-        <div id="nerdClassic"><header class="ns-archive-head" id="nerdArchive"><span>THE DEEP ARCHIVE</span><h3>Records, rivalries &amp; owner analysis</h3><p>More detail from competition results, draft data and saved history. Recent-result coverage is shown in each section.</p></header>
-        <section class="nerd-hero" id="nerdHero">
-          <div class="nerd-hero-copy">
-            <span class="nerd-hero-kicker">NERD STAT OF THE DAY</span>
-            <strong id="nerdHeroHeadline">CRUNCHING NUMBERS…</strong>
-            <p id="nerdHeroText">The most ridiculous useful stat will land here.</p>
-          </div>
-          <div class="nerd-hero-number">
-            <small id="nerdHeroLabel">LIVE</small>
-            <b id="nerdHeroValue">—</b>
-          </div>
-        </section>
-
-        <section class="nerd-section nerd-memory-section">
-          <div class="nerd-section-head"><span>SINCE YESTERDAY</span><small>THE BIGGEST MOVERS IN THE COMPETITION</small></div>
-          <div class="nerd-memory-grid" id="nerdSinceYesterday"><div class="comp-empty">Loading season movement…</div></div>
-        </section>
-
-        <section class="nerd-section nerd-records">
-          <div class="nerd-section-head"><span>THE RECORD BOOK</span><small>THE STUFF PEOPLE WILL ARGUE ABOUT</small></div>
-          <div class="nerd-record-grid" id="nerdRecordBook"><div class="comp-empty">Building records…</div></div>
-        </section>
-
-        <section class="nerd-section">
-          <div class="nerd-section-head"><span>OWNER DEEP DIVES</span><small>FORM · CLUTCH · BLOWOUTS · CARRY JOBS</small></div>
-          <div class="nerd-owner-grid" id="nerdOwners"><div class="comp-empty">Crunching owner stats…</div></div>
-        </section>
-
-        <section class="nerd-section">
-          <div class="nerd-section-head"><span>THE RIVALRY MATRIX</span><small>EVERY OWNER VS EVERY OWNER</small></div>
-          <div class="nerd-matrix-wrap" id="nerdRivalryMatrix"><div class="comp-empty">Building the grudge table…</div></div>
-        </section>
-
-        <section class="nerd-two-col">
-          <article class="nerd-section">
-            <div class="nerd-section-head"><span>RIVALRIES</span><small>DIRECT OWNER-V-OWNER RESULTS</small></div>
-            <div class="nerd-list" id="nerdRivalries"><div class="comp-empty">Building rivalry records…</div></div>
-          </article>
-          <article class="nerd-section">
-            <div class="nerd-section-head"><span>TEAM IMPACT</span><small>WHO IS CARRYING · WHO IS HURTING</small></div>
-            <div class="nerd-list" id="nerdTeamImpact"><div class="comp-empty">Ranking team impact…</div></div>
-          </article>
-        </section>
-
-        <section class="nerd-two-col nerd-feature-grid">
-          <article class="nerd-section nerd-expectation-section">
-            <div class="nerd-section-head"><span>OVER / UNDER EXPECTATION</span><small>TOP RISERS · BIGGEST FALLERS</small></div>
-            <div class="nerd-list nerd-expectation-compact" id="nerdExpectation"><div class="comp-empty">Calculating pace vs expectation…</div></div>
-          </article>
-          <article class="nerd-section">
-            <div class="nerd-section-head"><span>DRAFT PICK VALUE</span><small>STEALS · BUSTS · PERFORMANCE VS EXPECTATION</small></div>
-            <div class="nerd-list" id="nerdPickValue"><div class="comp-empty">Ranking draft value…</div></div>
-          </article>
-        </section>
-
-        <section class="nerd-section">
-          <div class="nerd-section-head"><span>OWNER PORTFOLIOS</span><small>HOW EACH FIVE-TEAM COLLECTION IS BUILT</small></div>
-          <div class="nerd-portfolio-grid" id="nerdPortfolios"><div class="comp-empty">Profiling portfolios…</div></div>
-        </section>
-
-        <section class="nerd-two-col">
-          <article class="nerd-section">
-            <div class="nerd-section-head"><span>ODDITIES</span><small>STATS NOBODY ASKED FOR BUT EVERYONE NEEDS</small></div>
-            <div class="nerd-list" id="nerdOddities"><div class="comp-empty">Searching for nonsense…</div></div>
-          </article>
-          <article class="nerd-section">
-            <div class="nerd-section-head"><span>COMPETITION HISTORY</span><small>MOVEMENT · HIGHS · LOWS · LEADS</small></div>
-            <div class="nerd-list" id="nerdHistory"><div class="comp-empty">History starts building from daily snapshots.</div></div>
-          </article>
-        </section>
-        </div>
+        <div id="nerdStudio" aria-label="Competition analysis"><p class="nx-note">Loading the numbers…</p></div>
       </div>
     </section>
 
@@ -7306,15 +7230,16 @@ showScreenLocal("competitionScreen");
 setTimeout(cvStartSync,80);
 
 </script>
-<script src="/daily-availability.js?v=4"></script>
+<script src="/daily-availability.js?v=5"></script>
 <script src="/nbl-hub.js?v=11"></script>
-<script src="/season-model.js?v=2"></script>
-<script src="/league-data.js?v=2"></script>
+<script src="/season-model.js?v=3"></script>
+<script src="/season-results.js?v=1"></script>
+<script src="/league-data.js?v=3"></script>
 <script src="/today.js?v=1"></script>
 <script src="/daily-brief.js?v=2"></script>
-<script src="/competition.js?v=comp69"></script>
+<script src="/competition.js?v=comp70"></script>
 <script src="/trades.js?v=3"></script>
-<script src="/nerd-studio.js?v=38"></script>
+<script src="/nerd-studio.js?v=39"></script>
 <script src="/nba-insights.js?v=2"></script>
 <script src="/nba-news.js?v=12" defer></script>
 

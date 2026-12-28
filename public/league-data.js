@@ -86,13 +86,6 @@
     const m=missing(teamNames),shown=m.regulars.slice(0,6),rest=m.regulars.slice(6);
     return (shown.length?'<ul class="cv-out-list">'+shown.map(outRow).join("")+'</ul>'+(rest.length?'<p class="cv-out-waiting">Also out: '+rest.map(p=>esc(p.name)+" ("+p.points.toFixed(0)+")").join(", ")+'.</p>':''):'<p class="cv-out-none">No regular players are listed as out right now.</p>')+waitingLine(m.waiting);
   }
-  function outSection(rows){
-    if(!out||!rows.length)return "";
-    const list=rows.map(r=>({r,m:missing(r.teams.map(t=>t.name))})).sort((a,b)=>b.m.points-a.m.points||a.r.name.localeCompare(b.r.name)),max=Math.max(1,...list.map(x=>x.m.points));
-    return '<div class="ns-section-title"><span class="ns-kicker">WHO’S MISSING</span><h3>Whose stars are out?</h3><p>Regular players listed as out, with the points a game they usually score.</p></div><div class="cv-out-owners">'+
-      list.map(({r,m})=>'<details class="cv-out-owner" data-out-owner="'+esc(r.name)+'"'+(opened.has(r.name)?" open":"")+'><summary><strong>'+esc(r.name)+'</strong><span>'+(m.regulars.length?m.regulars.slice(0,2).map(p=>esc(noSuffix(p.name).split(" ").at(-1))).join(", ")+(m.regulars.length>2?" +"+(m.regulars.length-2):""):"Nobody")+'</span><b>'+m.points.toFixed(0)+'<small>points</small></b><i aria-hidden="true"><em style="width:'+m.points/max*100+'%"></em></i></summary>'+ownerOut(r.teams.map(t=>t.name))+'</details>').join("")+
-      '</div><p class="ns-note">From ESPN’s injury list, updated through the day. Tap a name for the players. Some are out for one game, others for months. Teammates pick up part of the scoring, so this is not how many points a team will lose by.</p>';
-  }
 
   /* ---------- ESPN's forecast beside ours ---------- */
   // Wins already earned stay with the owner. ESPN's forecast only fills in the games left.
@@ -100,17 +93,6 @@
     let total=row.w;
     for(const t of row.teams||[]){const wins=teams?.[t.name]?.espnWins;if(!Number.isFinite(wins))return null;total+=Math.max(0,wins-t.w)}
     return total;
-  }
-  function secondOpinion(rows){
-    const list=rows.map(r=>({r,espn:espnTotal(r)})).filter(x=>x.espn!==null).sort((a,b)=>b.espn-a.espn);
-    if(!league||list.length<2||list.length<rows.length)return "";
-    const ours=[...rows].sort((a,b)=>b.projected-a.projected),gap=n=>(n>=.05?"+":n<=-.05?"−":"")+Math.abs(n).toFixed(1);
-    const same=ours[0].name===list[0].r.name,teams=rows.flatMap(r=>r.teams.map(t=>({name:t.name,owner:r.name,ours:t.expected,espn:league[t.name].espnWins}))).filter(t=>Number.isFinite(t.ours)).sort((a,b)=>Math.abs(b.espn-b.ours)-Math.abs(a.espn-a.ours)).slice(0,3);
-    return '<div class="ns-section-title"><span class="ns-kicker">SECOND OPINION</span><h3>'+(same?'ESPN has '+esc(list[0].r.name)+' first too.':'ESPN has '+esc(list[0].r.name)+' first. We have '+esc(ours[0].name)+'.')+'</h3><p>Final wins forecast by our model and by ESPN’s Basketball Power Index.</p></div>'+
-      '<table class="cv-second"><thead><tr><th scope="col">Owner</th><th scope="col">Ours</th><th scope="col">ESPN</th><th scope="col">Gap</th></tr></thead><tbody>'+
-      list.map(({r,espn})=>'<tr><th scope="row">'+esc(r.name)+'</th><td>'+r.projected.toFixed(1)+'</td><td>'+espn.toFixed(1)+'</td><td>'+gap(espn-r.projected)+'</td></tr>').join("")+'</tbody></table>'+
-      '<h4 class="ns-draft-head">Where we disagree most</h4><ul class="cv-out-list cv-disagree">'+teams.map(t=>'<li>'+logo(t.name)+'<span><strong>'+esc(nick(t.name))+'</strong><small>'+esc(t.owner)+'</small></span><b>'+t.ours.toFixed(0)+' v '+t.espn.toFixed(0)+'<small>ours v ESPN</small></b></li>').join("")+'</ul>'+
-      '<p class="ns-note">Two honest forecasts can differ. In tests on four past seasons, mixing ESPN’s ratings in did not make our title odds more accurate, so the odds are still ours alone.</p>';
   }
 
   /* ---------- One team against the league ---------- */
@@ -130,16 +112,12 @@
       '</tbody></table><p class="cv-extra-caption">Counting points per possession is fairer than points per game, because fast teams score and concede more. Pace is not good or bad.</p>';
   }
 
-  // The page redraws itself as scores come in. Keep opened owners open.
-  const opened=new Set();
-  document.addEventListener?.("toggle",e=>{const name=e.target?.dataset?.outOwner;if(name)opened[e.target.open?"add":"delete"](name)},true);
-
   // Fill a placeholder once its feed arrives. It stays hidden if there is nothing to show.
   function fill(element,ready,markup){
     if(!element)return;
     const show=()=>{const html=markup();if(html&&element.isConnected){element.innerHTML=html;element.hidden=false}return !!html};
     if(!show())void ready().then(show);
   }
-  window.cvLeagueData={loadHighlights,loadLeague,loadLeaders,loadOut,loadChances,homeChance,espnChance,direct,videoFor,watchRow,teamOfPlayer,missing,ownerOut,outSection,secondOpinion,teamTable,rankOf,fill,
+  window.cvLeagueData={loadHighlights,loadLeague,loadLeaders,loadOut,loadChances,homeChance,espnChance,direct,videoFor,watchRow,teamOfPlayer,missing,ownerOut,teamTable,rankOf,fill,
     math:{mixChance,missing,espnTotal,rankOf,usDay},use:data=>{if("videos" in data)videos=data.videos;if("league" in data)league=data.league;if("out" in data)out=data.out;if("chances" in data)for(const [id,home] of Object.entries(data.chances))chances.set(id,home)}};
 })();

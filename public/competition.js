@@ -311,7 +311,7 @@
     const text=key=>String(find(key)?.displayValue??find(key)?.summary??"");
     const ten=text("lasttengames").match(/^(\d+)-(\d+)$/),run=text("streak").match(/^([WL])(\d+)$/);
     return {
-      pf:num("avgpointsfor"),pa:num("avgpointsagainst"),margin:num("differential"),
+      pf:num("avgpointsfor"),pa:num("avgpointsagainst"),margin:num("avgpointsfor")-num("avgpointsagainst")||num("differential"),
       last10:ten?{w:+ten[1],l:+ten[2]}:null,
       streak:run?{type:run[1],n:+run[2]}:null
     };
@@ -585,6 +585,30 @@
     const odds=cvModel.titleOdds(fixed.map(r=>({expected:r.projected,variance:r.variance,games:r.w+r.l+(r.left||0)})));
     fixed.forEach((r,i)=>r.probability=odds[i]);
     return rows.sort((a,b)=>b.winPct-a.winPct||b.w-a.w||b.projected-a.projected);
+  }
+
+  // Chance of each finishing place, and the win rate it should take to win.
+  function finishOdds(rows){
+    const order=new Map((state.players||[]).map((p,i)=>[p.name,i])),fixed=[...rows].sort((a,b)=>(order.get(a.name)??99)-(order.get(b.name)??99));
+    const odds=cvModel.finishOdds(fixed.map(r=>({expected:r.projected,variance:r.variance,games:r.w+r.l+(r.left||0)})));
+    return {mark:odds.mark,places:Object.fromEntries(fixed.map((r,i)=>[r.name,odds.places[i]]))};
+  }
+
+  // Every game this season with its winner, margin and owners. See season-results.js.
+  let resultsKept=null;
+  function seasonResults(){
+    if(!seasonMemoryRaw.length||!recordsUsable(cache.records)||isTestDraft())return null;
+    const events=state.tradeLedger?.events||[],key=JSON.stringify([sydneyKey(new Date()),seasonMemoryRaw.length,seasonMemoryRaw.at(-1)?.at,(cache.recent||[]).length,Object.values(cache.records).map(r=>[r.w,r.l,r.margin]),Object.values(state.assignments||{}).map(a=>a.player),events.length]);
+    if(resultsKept?.key===key)return resultsKept.value;
+    const today=sydneyKey(new Date()),names=TEAM_DATA.map(t=>t[0]).sort(),days=seasonMemoryRaw.filter(d=>d.key<today).sort((a,b)=>a.key.localeCompare(b.key)).concat({key:today,records:cache.records});
+    const finals=[...(cache.recent||[]),...(cache.games||[])].filter(g=>g.status==="FINAL"&&!g.sample).map(g=>({day:sydneyKey(g.date),home:g.home,away:g.away,homeScore:g.homeScore,awayScore:g.awayScore}));
+    const value=cvResults.build({days,names,fixtures:cvModel.fixtures.map(([h,a])=>[names[h],names[a]]),assignments:state.assignments,events,finals});
+    resultsKept={key,value};return value;
+  }
+  // The next games still to finish: today's, or tomorrow's once today is done.
+  function nextGames(){
+    const open=g=>["SCHEDULED","IN","DELAYED"].includes(g.status),today=(cache.games||[]).filter(open);
+    return today.length?{day:"today",games:today}:{day:"tomorrow",games:(cache.tomorrow||[]).filter(open)};
   }
 
   function todaysOwnerResults(games){
@@ -1331,259 +1355,38 @@
     const g=w+l;return g?w/g:0;
   }
 
-  function nerdRecordBook(rows,recent,demo=false){
-    const form=ownerRecentStats(recent,10),streaks=ownerStreaks(recent);
-    const allTeams=rows.flatMap(r=>r.teams.map(t=>({...t,owner:r.name,pct:pct(t.w,t.l)})));
-    const bestTeam=[...allTeams].sort((a,b)=>b.pct-a.pct||b.w-a.w)[0];
-    const worstTeam=[...allTeams].filter(t=>t.w+t.l>0).sort((a,b)=>a.pct-b.pct||a.w-b.w)[0];
-    const bestForm=[...rows].map(r=>({name:r.name,...(form[r.name]||{})})).sort((a,b)=>(b.w-b.l)-(a.w-a.l)||b.w-a.w)[0];
-    const hottest=[...rows].map(r=>({name:r.name,...(streaks[r.name]||{n:0,type:""})})).sort((a,b)=>b.n-a.n)[0];
-    const hist=(state.competitionSnapshots||[]).filter(s=>!!s.demo===!!demo);
-    let highProb=null,biggestLead=null;
-    for(const s of hist){
-      const sr=[...(s.rows||[])].sort((a,b)=>a.rank-b.rank);
-      for(const r of sr){if(!highProb||r.probability>highProb.probability)highProb={...r,key:s.key}}
-      if(sr.length>1){
-        const lead=sr[0].w-sr[1].w;
-        if(!biggestLead||lead>biggestLead.lead)biggestLead={lead,name:sr[0].name,key:s.key};
-      }
-    }
-    return [
-      {label:"BEST TEAM RECORD",value:bestTeam?shortTeam(bestTeam.name)+" "+bestTeam.w+"-"+bestTeam.l:"—",sub:bestTeam?bestTeam.owner:"No data"},
-      {label:"WORST TEAM RECORD",value:worstTeam?shortTeam(worstTeam.name)+" "+worstTeam.w+"-"+worstTeam.l:"—",sub:worstTeam?worstTeam.owner:"No data"},
-      {label:"BEST LAST 10",value:bestForm&&bestForm.games?bestForm.name+" "+bestForm.w+"-"+bestForm.l:"—",sub:"Recent completed team games"},
-      {label:"LONGEST CURRENT STREAK",value:hottest&&hottest.n?hottest.name+" "+hottest.n+(hottest.type==="W"?"W":"L"):"—",sub:"Current streak"},
-      {label:"HIGHEST TITLE %",value:highProb?highProb.name+" "+highProb.probability.toFixed(1)+"%":"—",sub:highProb?highProb.key:"History builds daily"},
-      {label:"BIGGEST LEAD",value:biggestLead&&biggestLead.lead>0?biggestLead.name+" +"+biggestLead.lead:"NO CLEAR LEAD",sub:biggestLead&&biggestLead.lead>0?biggestLead.key:"History builds daily"}
-    ];
-  }
-
   function renderStatsForNerds(rows,games,recent,demo){
-    const status=$("nerdStatus");if(status)status.textContent=(demo?"DEMO DATA · ":"")+"Deep stats from current records, recent results and saved daily snapshots · auto-checking every 2 minutes.";
-    if(window.cvNerdStudio){
-      window.cvNerdStudio.render(rows,games,recent,demo);
-      const ticker=[...rows].sort((a,b)=>b.projected-a.projected).slice(0,4).map((r,i)=>({tag:"POWER #"+(i+1),text:r.name+" · "+r.projected.toFixed(1)+" projected wins · "+r.probability.toFixed(1)+"% title chance.",kind:"draft"}));
-      window.cvNerdTicker=ticker;
-      if(document.querySelector(".screen.active")?.id==="statsForNerdsScreen")setTicker(ticker,"STATS FOR NERDS");
-      return;
-    }
-
-    const form=ownerRecentStats(recent,10);
-    const heroBits=competitionTidbits(rows,games,recent);
-    const hero=heroBits[0]||null;
-    const heroHeadline=$("nerdHeroHeadline"),heroText=$("nerdHeroText"),heroLabel=$("nerdHeroLabel"),heroValue=$("nerdHeroValue");
-    if(heroHeadline)heroHeadline.textContent=hero?storyHeadline(hero):"NO CHAOS YET";
-    if(heroText)heroText.textContent=hero?hero.text:"The numbers are behaving themselves. Suspicious.";
-    const titleLeader=[...rows].sort((a,b)=>b.probability-a.probability)[0];
-    const heroOwner=hero?rows.find(r=>String(hero.text||"").toLowerCase().includes(String(r.name||"").toLowerCase())):null;
-    const heroPerson=heroOwner||titleLeader;
-    if(heroLabel)heroLabel.textContent=heroPerson?(heroPerson.name+" TITLE CHANCE"):"LIVE";
-    if(heroValue){
-      heroValue.textContent=heroPerson?heroPerson.probability.toFixed(1)+"%":"—";
-      const heroEl=$("nerdHero");
-      const leadTeam=heroPerson?.teams?.[0]?.name;
-      if(heroEl&&leadTeam)heroEl.setAttribute("style",teamStyle(leadTeam));
-    }
-
-    const recordBook=$("nerdRecordBook");
-    if(recordBook){
-      recordBook.innerHTML=nerdRecordBook(rows,recent,demo).map(x=>
-        '<article class="nerd-record"><label>'+esc(x.label)+'</label><strong>'+esc(x.value)+'</strong><span>'+esc(x.sub)+'</span></article>'
-      ).join("");
-    }
-
-    const owners=$("nerdOwners");
-    if(owners){
-      owners.innerHTML=rows.map(r=>{
-        const f=form[r.name]||{w:0,l:0,games:0,closeW:0,closeL:0,blowoutW:0,blowoutL:0,pf:0,pa:0};
-        const best=[...r.teams].sort((a,b)=>pct(b.w,b.l)-pct(a.w,a.l)||b.w-a.w)[0];
-        const worst=[...r.teams].sort((a,b)=>pct(a.w,a.l)-pct(b.w,b.l)||a.w-b.w)[0];
-        const margin=f.pf-f.pa;
-        return '<article class="nerd-owner-card">'+
-          '<header><strong>'+esc(r.name)+'</strong><b>'+r.w+'-'+r.l+'</b></header>'+
-          '<div class="nerd-metrics">'+
-            '<span><small>LAST 10</small><b>'+f.w+'-'+f.l+'</b></span>'+
-            '<span><small>CLUTCH ≤5</small><b>'+f.closeW+'-'+f.closeL+'</b></span>'+
-            '<span><small>BLOWOUTS 15+</small><b>'+f.blowoutW+'-'+f.blowoutL+'</b></span>'+
-            '<span><small>SCORING MARGIN</small><b>'+(margin>0?'+':'')+margin+'</b></span>'+
-          '</div>'+
-          '<footer><span>Carry: <b>'+esc(best?shortTeam(best.name):"—")+'</b></span><span>Weakest: <b>'+esc(worst?shortTeam(worst.name):"—")+'</b></span></footer>'+
-        '</article>';
-      }).join("");
-    }
-
-    const expectation=$("nerdExpectation");
-    const pickValue=$("nerdPickValue");
-    const portfolios=$("nerdPortfolios");
-    const matrix=$("nerdRivalryMatrix");
-
-    const teamValueRows=rows.flatMap(r=>r.teams.map(t=>{
-      const played=t.w+t.l;
-      const pace=played?82*(t.w/played):null;
-      const line=Number.isFinite(t.line)?t.line:41;
-      const delta=Number.isFinite(pace)?pace-line:null;
-      return {...t,owner:r.name,played,pace,line,delta};
-    }));
-    const valuedTeams=teamValueRows.filter(t=>Number.isFinite(t.delta));
-
-    if(expectation){
-      if(!valuedTeams.length){
-        expectation.innerHTML='<div class="comp-empty">Starts once regular-season results exist. No 0–0 team gets labelled a bust.</div>';
-      }else{
-        const overs=[...valuedTeams].sort((a,b)=>b.delta-a.delta).slice(0,3);
-        const unders=[...valuedTeams].sort((a,b)=>a.delta-b.delta).slice(0,3);
-        expectation.innerHTML=[
-          ...overs.map((t,i)=>'<div class="nerd-list-row team-accent compact" style="'+teamStyle(t.name)+'"><div><strong>OVER #'+(i+1)+' · '+esc(shortTeam(t.name))+'</strong><small>'+esc(t.owner)+' · '+t.pace.toFixed(1)+' pace vs '+t.line.toFixed(1)+'</small></div><b>'+(t.delta>=0?'+':'')+t.delta.toFixed(1)+'</b></div>'),
-          ...unders.map((t,i)=>'<div class="nerd-list-row team-accent compact negative" style="'+teamStyle(t.name)+'"><div><strong>UNDER #'+(i+1)+' · '+esc(shortTeam(t.name))+'</strong><small>'+esc(t.owner)+' · '+t.pace.toFixed(1)+' pace vs '+t.line.toFixed(1)+'</small></div><b>'+(t.delta>=0?'+':'')+t.delta.toFixed(1)+'</b></div>')
-        ].join("");
-      }
-    }
-
-    if(pickValue){
-      if(!valuedTeams.length){
-        pickValue.innerHTML='<div class="comp-empty">Draft value starts once regular-season results exist.</div>';
-      }else{
-        const best=[...valuedTeams].sort((a,b)=>b.delta-a.delta).slice(0,5);
-        const worst=[...valuedTeams].sort((a,b)=>a.delta-b.delta).slice(0,5);
-        pickValue.innerHTML=[
-          ...best.map((t,i)=>'<div class="nerd-list-row team-accent" style="'+teamStyle(t.name)+'"><div><strong>STEAL #'+(i+1)+' · '+esc(shortTeam(t.name))+'</strong><small>'+esc(t.owner)+' · outperforming expectation</small></div><b>'+(t.delta>=0?'+':'')+t.delta.toFixed(1)+'</b></div>'),
-          ...worst.map((t,i)=>'<div class="nerd-list-row team-accent negative" style="'+teamStyle(t.name)+'"><div><strong>BUST #'+(i+1)+' · '+esc(shortTeam(t.name))+'</strong><small>'+esc(t.owner)+' · below expectation</small></div><b>'+(t.delta>=0?'+':'')+t.delta.toFixed(1)+'</b></div>')
-        ].join("");
-      }
-    }
-
-    if(portfolios){
-      portfolios.innerHTML=rows.map(r=>{
-        const teams=teamValueRows.filter(t=>t.owner===r.name);
-        const avgPct=teams.length?teams.reduce((s,t)=>s+pct(t.w,t.l),0)/teams.length:0;
-        const over=teams.filter(t=>Number.isFinite(t.delta)&&t.delta>0).length;
-        const above500=teams.filter(t=>t.played>0&&t.w>t.l).length;
-        const best=[...teams].filter(t=>Number.isFinite(t.delta)).sort((a,b)=>b.delta-a.delta)[0];
-        const dependency=r.w&&best?Math.round(best.w/r.w*100):0;
-        const strips=teams.map(t=>'<i title="'+esc(t.name)+'" style="background:'+teamColors(t.name).primary+'"></i>').join("");
-        return '<article class="nerd-portfolio">'+
-          '<header><strong>'+esc(r.name)+'</strong><b>'+r.probability.toFixed(1)+'%</b></header>'+
-          '<div class="nerd-team-strip">'+strips+'</div>'+
-          '<div class="nerd-portfolio-metrics">'+
-            '<span><small>AVG WIN %</small><b>'+Math.round(avgPct*100)+'%</b></span>'+
-            '<span><small>ABOVE .500</small><b>'+above500+'/5</b></span>'+
-            '<span><small>OVER LINE</small><b>'+over+'/'+teams.filter(t=>t.played>0).length+'</b></span>'+
-            '<span><small>TOP-TEAM DEPENDENCY</small><b>'+dependency+'%</b></span>'+
-          '</div>'+
-          '<footer>Best value: <b>'+esc(best?shortTeam(best.name):"—")+'</b> '+(best?(best.delta>=0?'+':'')+best.delta.toFixed(1):'')+'</footer>'+
-        '</article>';
-      }).join("");
-    }
-
-    if(matrix){
-      const names=rows.map(r=>r.name);
-      const h2h=ownerHeadToHead(recent,180);
-      const map={};
-      h2h.forEach(x=>{map[x.a+"||"+x.b]=x});
-      const cell=(a,b)=>{
-        if(a===b)return '<td class="self">—</td>';
-        const key=[a,b].sort().join("||"),x=map[key];
-        if(!x)return '<td>0-0</td>';
-        const aw=a===x.a?x.aw:x.bw,bw=a===x.a?x.bw:x.aw;
-        const cls=aw>bw?"win":aw<bw?"loss":"tie";
-        return '<td class="'+cls+'">'+aw+'-'+bw+'</td>';
-      };
-      matrix.innerHTML='<table class="nerd-matrix"><thead><tr><th>OWNER</th>'+names.map(n=>'<th>'+esc(n)+'</th>').join("")+'</tr></thead><tbody>'+
-        names.map(a=>'<tr><th>'+esc(a)+'</th>'+names.map(b=>cell(a,b)).join("")+'</tr>').join("")+
-      '</tbody></table>';
-    }
-
-    const rival=$("nerdRivalries");
-    if(rival){
-      const h2h=ownerHeadToHead(recent,120).sort((a,b)=>b.games-a.games||Math.abs(b.aw-b.bw)-Math.abs(a.aw-a.bw));
-      rival.innerHTML=h2h.length?h2h.map(x=>
-        '<div class="nerd-list-row"><div><strong>'+esc(x.a)+' vs '+esc(x.b)+'</strong><small>'+x.games+' recent direct games</small></div><b>'+x.aw+'-'+x.bw+'</b></div>'
-      ).join(""):'<div class="comp-empty">No direct owner-v-owner results yet.</div>';
-    }
-
-    const impacts=$("nerdTeamImpact");
-    if(impacts){
-      const teams=rows.flatMap(r=>r.teams.map(t=>({...t,owner:r.name,pct:pct(t.w,t.l)})));
-      const top=[...teams].sort((a,b)=>b.pct-a.pct||b.w-a.w).slice(0,5);
-      const low=[...teams].filter(t=>t.w+t.l>0).sort((a,b)=>a.pct-b.pct||a.w-b.w).slice(0,3);
-      impacts.innerHTML=[
-        ...top.map((t,i)=>'<div class="nerd-list-row team-accent" style="'+teamStyle(t.name)+'"><div><strong>#'+(i+1)+' '+esc(shortTeam(t.name))+'</strong><small>'+esc(t.owner)+' · team impact leader</small></div><b>'+t.w+'-'+t.l+'</b></div>'),
-        ...low.map(t=>'<div class="nerd-list-row team-accent negative" style="'+teamStyle(t.name)+'"><div><strong>'+esc(shortTeam(t.name))+'</strong><small>'+esc(t.owner)+' · lowest win rate</small></div><b>'+t.w+'-'+t.l+'</b></div>')
-      ].join("");
-    }
-
-    const odd=$("nerdOddities");
-    if(odd){
-      const bits=competitionTidbits(rows,games,recent).filter(x=>!["LEADER","TODAY"].includes(x.tag)).slice(0,8);
-      odd.innerHTML=bits.length?bits.map(x=>'<div class="nerd-oddity"><label>'+esc(x.tag)+'</label><p>'+esc(x.text)+'</p></div>').join(""):'<div class="comp-empty">Not enough chaos yet.</div>';
-    }
-
-    const nerdTicker=[];
-    const bestValue=[...valuedTeams].sort((a,b)=>b.delta-a.delta)[0];
-    const worstValue=[...valuedTeams].sort((a,b)=>a.delta-b.delta)[0];
-    const rivalryTop=ownerHeadToHead(recent,180).sort((a,b)=>b.games-a.games)[0];
-    if(bestValue)nerdTicker.push({tag:"BIGGEST OVER",text:shortTeam(bestValue.name)+" ("+bestValue.owner+") is "+(bestValue.delta>=0?"+":"")+bestValue.delta.toFixed(1)+" wins vs preseason pace.",kind:"draft"});
-    if(worstValue)nerdTicker.push({tag:"BIGGEST UNDER",text:shortTeam(worstValue.name)+" ("+worstValue.owner+") is "+worstValue.delta.toFixed(1)+" wins vs preseason pace.",kind:"alert"});
-    if(rivalryTop)nerdTicker.push({tag:"RIVALRY",text:rivalryTop.a+" vs "+rivalryTop.b+" is "+rivalryTop.aw+"-"+rivalryTop.bw+" across "+rivalryTop.games+" recent direct games.",kind:"team"});
-    rows.slice(0,3).forEach((r,i)=>nerdTicker.push({tag:"TITLE #"+(i+1),text:r.name+" "+r.probability.toFixed(1)+"% title chance · "+r.w+"-"+r.l+" actual.",kind:"draft"}));
-    window.cvNerdTicker=nerdTicker;
-    if(document.querySelector(".screen.active")?.id==="statsForNerdsScreen"){
-      setTicker(nerdTicker.length?nerdTicker:[{tag:"NERD ALERT",text:"Deep cuts, rivalry records and unnecessary specificity.",kind:"draft"}],"STATS FOR NERDS");
-    }
-
-    const history=$("nerdHistory");
-    if(history){
-      const snaps=(state.competitionSnapshots||[]).filter(s=>!!s.demo===!!demo).sort((a,b)=>String(a.key).localeCompare(String(b.key)));
-      if(snaps.length<2){
-        history.innerHTML='<div class="comp-empty">History starts now. CourtVision will save one snapshot per Sydney day so movement, highs and collapses become available automatically.</div>';
-      }else{
-        const first=snaps[0],last=snaps[snaps.length-1],items=[];
-        for(const r of last.rows||[]){
-          const old=(first.rows||[]).find(x=>x.name===r.name);if(!old)continue;
-          const rankMove=old.rank-r.rank,probMove=r.probability-old.probability;
-          items.push({score:Math.abs(rankMove)*3+Math.abs(probMove),text:r.name+" moved "+(rankMove===0?"0 places":(rankMove>0?"up ":"down ")+Math.abs(rankMove)+" place"+(Math.abs(rankMove)===1?"":"s"))+" since "+first.key+"; title probability "+(probMove>=0?"+":"")+probMove.toFixed(1)+" pts."});
-        }
-        history.innerHTML=items.sort((a,b)=>b.score-a.score).slice(0,8).map(x=>'<div class="nerd-history-row">'+esc(x.text)+'</div>').join("");
-      }
-    }
+    const status=$("nerdStatus");
+    if(status)status.textContent=(demo?"DEMO DATA · ":"")+"Updated "+new Intl.DateTimeFormat("en-AU",{timeZone:TZ,hour:"numeric",minute:"2-digit"}).format(new Date())+" · checks every 2 minutes";
+    window.cvNerdStudio?.render(rows,games,recent,demo);
+    window.cvNerdTicker=[...rows].sort((a,b)=>b.probability-a.probability).slice(0,4).map((r,i)=>({tag:"TITLE #"+(i+1),text:r.name+" · "+(r.probability<1?"<1":Math.round(r.probability))+"% title chance · "+r.projected.toFixed(0)+" projected wins.",kind:"draft"}));
+    if(document.querySelector(".screen.active")?.id==="statsForNerdsScreen")setTicker(window.cvNerdTicker,"STATS FOR NERDS");
   }
 
   async function refreshStatsForNerds(force=false){
-    const status=$("nerdStatus");if(status)status.textContent="Updating live numbers…";
+    const status=$("nerdStatus");if(status&&!cache.records)status.textContent="Loading the numbers…";
     try{
       const data=await getCompetitionData(force);
       const rows=calculateProbabilities(ownerSummaries(data.records||{}));
       saveCompetitionSnapshot(rows,data.demo);
       renderStatsForNerds(rows,data.games||[],data.recent||[],data.demo);
       renderMovement(rows,data.demo);
-      // Season history improves the next visit, but must never hold up the visible page.
-      void loadSeasonMemory(force);
+      // The season's history can take longer. Never hold up the page for it.
+      const had=seasonMemoryLoadedAt;await loadSeasonMemory(force);
+      if(seasonMemoryLoadedAt!==had&&document.querySelector(".screen.active")?.id==="statsForNerdsScreen")renderStatsForNerds(rows,data.games||[],data.recent||[],data.demo);
     }catch(e){
       console.warn("Stats for Nerds failed",e);
-      if(status)status.textContent="Stats unavailable · try Refresh";
+      if(status)status.textContent="Stats unavailable · try again";
     }
   }
   window.refreshStatsForNerds=refreshStatsForNerds;
 
-  function openStatsForNerds(){
-    document.querySelector('#nerdStudio .ns-squad')?.removeAttribute('open');
+  function openStatsForNerds(tab){
     showScreenLocal("statsForNerdsScreen");
     ensureAutoUpdate();
+    if(typeof tab==="string")window.cvNerdStudio?.open(tab);
     // Paint immediately from memory while fresh live data loads in the background.
-    if(cache.records){
-      const rows=calculateProbabilities(ownerSummaries(cache.records||{}));
-      renderStatsForNerds(rows,cache.games||[],cache.recent||[],cache.demo);
-    }else{
-      const snap=(state.competitionSnapshots||[]).filter(s=>Array.isArray(s.rows)&&s.rows.length&&!s.demo).sort((a,b)=>String(b.key||"").localeCompare(String(a.key||"")))[0];
-      if(snap){
-        // Saved snapshots intentionally store only compact owner totals. Rejoin
-        // them with the current portfolios before the richer analytics view maps
-        // team logos and carry/drag data.
-        const saved=new Map(snap.rows.map(r=>[r.name,r]));
-        const rows=ownerSummaries({}).map(r=>({...r,...(saved.get(r.name)||{}),teams:r.teams}));
-        renderStatsForNerds(rows,[],[],false);
-      }
-    }
+    if(cache.records)renderStatsForNerds(calculateProbabilities(ownerSummaries(cache.records)),cache.games||[],cache.recent||[],cache.demo);
     void refreshStatsForNerds(false);
   }
   window.openStatsForNerds=openStatsForNerds;
@@ -1957,6 +1760,10 @@
     withMargins,
     forecast,
     calculateProbabilities,
+    finishOdds,
+    seasonResults,
+    nextGames,
+    recentGames:()=>cache.recent||[],
     competitionTidbits,
     records:()=>JSON.parse(JSON.stringify(cache.records||{})),
     executeTrade,

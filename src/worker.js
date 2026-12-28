@@ -94,7 +94,7 @@ function parseNbaStandingsForHistory(data) {
       // Scoring margin per game, so past title odds can be worked out the same way as today's.
       const average = key => Number(entry.stats.find(s => String(s.name || "").toLowerCase() === key)?.value);
       const margin = average("avgpointsfor") - average("avgpointsagainst");
-      if (wins + losses && Number.isFinite(margin)) records[name].margin = Math.round(margin * 100) / 100;
+      if (wins + losses && Number.isFinite(margin)) records[name].margin = Math.round(margin * 10000) / 10000;
     }
   }
   return records;

@@ -34,6 +34,7 @@ jobs:
           node --check public/trades.js
           node --check public/nerd-studio.js
           node --check public/season-model.js
+          node --check public/season-results.js
           node --check public/daily-brief.js
           node --check public/league-data.js
           node --check public/nba-insights.js
