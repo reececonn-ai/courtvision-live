@@ -63,6 +63,18 @@ export function mergeHighlights(older, newer, now = Date.now()) {
   return [...byId.values()].filter(v => now - Date.parse(v.published) < 8 * DAY).sort((a, b) => b.published.localeCompare(a.published)).slice(0, 160);
 }
 
+// YouTube now and then refuses one request and answers the next, so ask twice.
+// If it still refuses, the videos already saved stay up.
+export async function askHighlights(older, get) {
+  const ask = () => get(HIGHLIGHTS_URL, {}, "xml");
+  try {
+    return mergeHighlights(older, parseHighlights(await ask().catch(error => /^HTTP 5/.test(error?.message) ? ask() : Promise.reject(error))));
+  } catch (error) {
+    if (!older?.length) throw error;
+    return mergeHighlights(older, []);
+  }
+}
+
 /* ---------- Game chances: ESPN's matchup predictor ---------- */
 
 export const chanceUrl = id => `https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/${id}/competitions/${id}/predictor`;

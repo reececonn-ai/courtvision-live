@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { homeChance, leagueTable, mergeHighlights, parseHighlights, playersOut, rssNews, TEAM_IDS } from '../public/nba-feeds.js';
+import { askHighlights, homeChance, leagueTable, mergeHighlights, parseHighlights, playersOut, rssNews, TEAM_IDS } from '../public/nba-feeds.js';
 
 const read = file => fs.readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
 const quiet = { addEventListener() {}, getElementById: () => null, body: { classList: { contains: () => false } } };
@@ -38,6 +38,19 @@ test('full-game highlights are matched to the right teams and day', () => {
   assert.match(data.videoFor({ away: 'Portland Trail Blazers', home: 'Detroit Pistons', date: '2026-12-28T00:00:00Z' }), /v=aaaaaaaaaa1$/);
   assert.equal(data.videoFor({ away: 'Detroit Pistons', home: 'Portland Trail Blazers', date: '2026-12-28T00:00:00Z' }), null);
   assert.equal(data.videoFor({ away: 'Portland Trail Blazers', home: 'Detroit Pistons', date: '2026-12-29T00:00:00Z' }), null);
+});
+
+test('a refused highlights request is tried again, and saved videos stay up if it fails', async () => {
+  const saved = [{ id: 'aaaaaaaaaaa', kind: 'recap', published: new Date(Date.now() - 86400000).toISOString() }], feed = '<feed></feed>';
+  const answers = list => { let n = 0; const get = async () => { const x = list[Math.min(n++, list.length - 1)]; if (x instanceof Error) throw x; return x; }; get.count = () => n; return get; };
+  const once = answers([new Error('HTTP 503'), feed]);
+  assert.equal((await askHighlights(saved, once)).length, 1);
+  assert.equal(once.count(), 2);
+  assert.equal((await askHighlights(saved, answers([new Error('HTTP 503')]))).length, 1);
+  await assert.rejects(askHighlights(null, answers([new Error('HTTP 503')])), /503/);
+  const slow = answers([new Error('timed out')]);
+  assert.equal((await askHighlights(saved, slow)).length, 1);
+  assert.equal(slow.count(), 1); // a slow answer is not worth waiting for twice
 });
 
 test('older highlights are kept for a week, without repeats', () => {
