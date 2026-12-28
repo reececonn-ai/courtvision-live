@@ -9,9 +9,12 @@
   function getNews(){
     if(Date.now()-last<TTL)return Promise.resolve(articles);
     if(loading)return loading;
-    loading=fetch("/api/nba/news",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(data=>{
-      if(data?.ok===false)throw new Error("News unavailable");
-      articles=Array.isArray(data?.articles)?data.articles.filter(clean).slice(0,100):[];
+    loading=fetch("/api/nba/news",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(async data=>{
+      let found=Array.isArray(data?.articles)?data.articles:[];
+      // ESPN sometimes refuses the server but not a phone, so fill that gap from here.
+      if(!found.some(a=>a.source==="ESPN"))found=found.concat(await window.cvLeagueData?.direct(async(feeds,get)=>feeds.espnNews(await get(feeds.ESPN_NEWS_URL))).catch(()=>[])||[]).sort((a,b)=>Date.parse(b.published)-Date.parse(a.published));
+      if(!found.length)throw new Error("News unavailable");
+      articles=found.filter(clean).slice(0,100);
       last=Date.now();
       return articles;
     }).catch(()=>{last=0;return articles}).finally(()=>{loading=null});

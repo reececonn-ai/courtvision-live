@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { homeChance, leagueTable, mergeHighlights, parseHighlights, playersOut, rssNews, TEAM_IDS } from '../src/nba-feeds.js';
+import { homeChance, leagueTable, mergeHighlights, parseHighlights, playersOut, rssNews, TEAM_IDS } from '../public/nba-feeds.js';
 
 const read = file => fs.readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
 const quiet = { addEventListener() {}, getElementById: () => null, body: { classList: { contains: () => false } } };

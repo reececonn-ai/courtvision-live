@@ -1,7 +1,7 @@
 import {
-  HIGHLIGHTS_URL, PLAYERS_OUT_FILTER, PLAYERS_OUT_URL, POWER_INDEX_URL, TEAM_STATS_URL,
-  chanceUrl, homeChance, leagueTable, mergeHighlights, parseHighlights, playersOut, rssNews
-} from "./nba-feeds.js";
+  ESPN_NEWS_URL, HIGHLIGHTS_URL, PLAYERS_OUT_FILTER, PLAYERS_OUT_URL,
+  askChances, askLeaders, askLeague, espnNews, mergeHighlights, parseHighlights, playersOut, rssNews
+} from "../public/nba-feeds.js";
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 
@@ -585,23 +585,7 @@ export default {
       if (hit) return hit;
       try {
         const results = await Promise.allSettled([ (async()=>{
-        const upstream = await fetch("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=50", {
-          headers: { accept: "application/json" },
-          signal: AbortSignal.timeout(5500),
-        });
-        if (!upstream.ok) throw new Error("ESPN news unavailable");
-        const data = await upstream.json();
-        return (Array.isArray(data?.articles) ? data.articles : []).slice(0, 50).map(a => ({
-          source: 'ESPN',
-          headline: String(a.headline || "").slice(0, 180),
-          summary: String(a.description || a.story || "").replace(/<[^>]*>/g, "").slice(0, 260),
-          published: String(a.published || a.lastModified || ""),
-          image: (a.images || []).map(i => String(i.url || "")).find(u => /^https:\/\/(?:[a-z0-9-]+\.)*espncdn\.com\//i.test(u)) || "",
-          teams: (a.categories || []).filter(c => c.type === "team" || c.team).map(c => ({ id: String(c.team?.id || c.id || ""), name: String(c.team?.displayName || c.team?.description || c.description || "") })),
-          url: String(a.links?.web?.href || a.links?.mobile?.href || ""),
-          category: /injur|out for|questionable|doubtful|ruled out|surgery|availability/i.test(a.headline || "") ? "INJURY" :
-            /trad|sign|waiv|acquir|deal|contract/i.test(a.headline || "") ? "ROSTER" : "NBA NEWS",
-        })).filter(a => a.headline && /^https:\/\/(www\.)?espn\.com\//.test(a.url));
+          return espnNews(await fetchFeed(ESPN_NEWS_URL));
         })(),(async()=>{
           return rssNews(await fetchFeed('https://www.cbssports.com/rss/headlines/nba/',{},'xml'),'CBS Sports',/^https:\/\/www\.cbssports\.com\/nba\/news\//i);
         })(),(async()=>{
@@ -728,24 +712,21 @@ export default {
       const ids = [...new Set(String(url.searchParams.get("games") || "").split(","))].sort();
       if (ids.length > 16 || !ids.every(id => /^\d{6,12}$/.test(id))) return json({ ok: false, error: "Invalid games" }, 400);
       url.search = "?games=" + ids.join(",");
-      return sharedFeed(url, 1800, ctx, async () => {
-        const found = await Promise.allSettled(ids.map(async id => [id, homeChance(await fetchFeed(chanceUrl(id)))]));
-        const chances = Object.fromEntries(found.flatMap(r => r.status === "fulfilled" && r.value[1] !== null ? [r.value] : []));
-        if (!Object.keys(chances).length) throw new Error("No chances published");
-        return { chances };
-      });
+      return sharedFeed(url, 1800, ctx, () => askChances(ids, fetchFeed));
     }
 
     // Attack, defence and pace for all 30 teams, with ESPN's own forecast of final wins.
     if (url.pathname === "/api/nba/league") {
       if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
       url.search = "";
-      return sharedFeed(url, 3600, ctx, async () => {
-        const [stats, power] = await Promise.allSettled([fetchFeed(TEAM_STATS_URL), fetchFeed(POWER_INDEX_URL)]);
-        const teams = leagueTable(stats.value, power.value);
-        if (Object.keys(teams).length < LEAGUE_TEAMS) throw new Error("Incomplete league table");
-        return { teams };
-      });
+      return sharedFeed(url, 3600, ctx, () => askLeague(fetchFeed));
+    }
+
+    // The NBA's top five in six statistics.
+    if (url.pathname === "/api/nba/leaders") {
+      if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
+      url.search = "";
+      return sharedFeed(url, 3600, ctx, () => askLeaders(fetchFeed));
     }
 
     // Players listed as out, with how much they were scoring.

@@ -403,6 +403,7 @@
         home:hn,away:an,status,detail,timeTbd:comp.timeValid===false||/\bTBD\b/i.test(detail),
         homeScore:Number(home?.score)||0,awayScore:Number(away?.score)||0,
         homeQuarters:quarterValues(home),awayQuarters:quarterValues(away),
+        best:completed||statusType.state==="in"?[[home,hn],[away,an]].flatMap(([c,team])=>(c?.leaders||[]).filter(l=>["points","rebounds","assists"].includes(l.name)&&Number(l.leaders?.[0]?.value)>0&&l.leaders[0].athlete?.displayName).map(l=>({stat:l.name,value:Number(l.leaders[0].value),id:String(l.leaders[0].athlete.id||""),name:l.leaders[0].athlete.displayName,team}))):[],
         homeWinner:completed?(home?.winner===true||Number(home?.score)>Number(away?.score)):false,
         awayWinner:completed?(away?.winner===true||Number(away?.score)>Number(home?.score)):false
       });
@@ -491,6 +492,15 @@
       autoUpdateRunning=false;
     }
   }
+
+  // Uses the results already loaded, so this costs no extra requests.
+  function redrawForOwners(){
+    const active=document.querySelector(".screen.active")?.id;
+    if(["competitionScreen","ownerPortfolioScreen"].includes(active))void refreshCompetitionBoard(false);
+    else if(active==="statsForNerdsScreen")void refreshStatsForNerds(false);
+  }
+  window.addEventListener("cv-league-loaded",redrawForOwners);
+  window.addEventListener("cv-owners-changed",redrawForOwners);
 
   function ensureAutoUpdate(){
     if(autoUpdateTimer)return;
@@ -862,15 +872,18 @@
   }
   window.openOwnerPortfolio=openOwnerPortfolio;
 
+  function raceGap(leader,second){
+    if(!second)return "";
+    const gap=leader.winPct-second.winPct;
+    return gap>.05?"ahead of "+second.name+" by "+gap.toFixed(1)+" point"+(Math.abs(gap-1)<.05?"":"s")+" of win %."
+      :"level with "+second.name+" on win %, ahead on wins.";
+  }
   function renderSpotlight(rows){
     const el=$("competitionSpotlight");if(!el)return;
     if(!rows.length){el.innerHTML='<div class="comp-loading">NO COMPETITION DATA YET</div>';return}
     const leader=rows[0],second=rows[1];
-    const pctGap=second?leader.winPct-second.winPct:leader.winPct;
     const teamIcons=leader.teams.map(t=>'<button class="comp-spot-team" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')" title="'+esc(t.name)+'"><img src="'+teamLogo(t.name)+'" alt=""><span>#'+(t.rank||"—")+' · '+t.w+"-"+t.l+'</span></button>').join("");
-    const raceCopy=!second?"":pctGap>.05
-      ?"Ahead of "+second.name+" by "+pctGap.toFixed(1)+" point"+(Math.abs(pctGap-1)<.05?"":"s")+" of win %."
-      :"Level with "+second.name+" on win %, ahead on wins.";
+    const gap=raceGap(leader,second),raceCopy=gap&&gap[0].toUpperCase()+gap.slice(1);
     const leadColor=leader.teams?.[0]?.name?teamStyle(leader.teams[0].name):"";
     el.setAttribute("style",leadColor);
     el.innerHTML='<div class="comp-spotlight-inner">'+
@@ -892,10 +905,10 @@
     const el=$("competitionRace");if(!el)return;
     const race=[...rows].sort((a,b)=>b.winPct-a.winPct||b.w-a.w||b.projected-a.projected);
     const title=p=>p>0&&p<1?'<1':p.toFixed(0);
-    el.innerHTML='<div class="comp-race-head" aria-hidden="true"><span>#</span><span>Owner</span><span>Win %</span><span>Title %</span></div>'+race.map((r,i)=>
+    el.innerHTML=(race[1]?'<p class="cv-race-lead"><b>'+esc(race[0].name)+'</b> is '+esc(raceGap(race[0],race[1]))+' <span id="cvRaceLegend"></span></p>':'')+'<div class="comp-race-head" aria-hidden="true"><span>#</span><span>Owner</span><span>Win %</span><span>Title %</span></div>'+race.map((r,i)=>
       '<div class="comp-race-row '+(i===0?'leader':'')+'" style="--prob:'+Math.max(1,r.winPct)+'%">'+
         '<div class="comp-race-rank">'+(i+1)+'</div>'+
-        '<div class="comp-race-name"><div class="comp-race-name-line">'+ownerButton(r.name,r.name,"race")+'<b class="comp-race-record" aria-label="'+r.w+' wins, '+r.l+' losses">'+r.w+'–'+r.l+'</b></div><small class="comp-projection-stack"><span>ON TRACK FOR <b>'+r.liveProjected.toFixed(0)+' WINS</b></span></small></div>'+
+        '<div class="comp-race-name"><div class="comp-race-name-line">'+ownerButton(r.name,r.name,"race")+'<b class="comp-race-record" aria-label="'+r.w+' wins, '+r.l+' losses">'+r.w+'–'+r.l+'</b></div><small class="comp-projection-stack"><span>ON TRACK FOR <b>'+r.liveProjected.toFixed(0)+' WINS</b></span></small><div class="cv-minis" data-games-for="'+esc(r.name)+'"></div></div>'+
         '<div class="comp-race-pct" aria-label="Win percentage '+r.winPct.toFixed(1)+'">'+r.winPct.toFixed(1)+'<span>%</span></div>'+
         '<div class="comp-race-title" aria-label="Title chance '+title(r.probability)+' percent">'+title(r.probability)+'<span>%</span></div>'+
       '</div>'
@@ -1042,12 +1055,16 @@
   }
   function readyChances(el,games){
     const real=games.filter(g=>!g.sample&&/^\d+$/.test(String(g.id)));
-    if(!window.cvLeagueData||!real.some(g=>["SCHEDULED","IN"].includes(g.status)&&new Date(g.date)-Date.now()<3*86400000))return;
+    const tips=()=>{const line=$("competitionTips");if(line){line.textContent=window.cvToday?.tipsLine(games)||"";line.hidden=!line.textContent}};
+    tips();
+    if(!window.cvLeagueData||!real.some(g=>Math.abs(new Date(g.date)-Date.now())<3*86400000))return;
     void window.cvLeagueData.loadChances(real.map(g=>g.id)).then(changed=>{
       if(changed)el.querySelectorAll(".comp-game[data-game]").forEach(card=>{
         const g=games.find(g=>String(g.id)===card.dataset.game),old=card.querySelector(".comp-game-probability");
         if(g&&old&&["SCHEDULED","IN"].includes(g.status))old.outerHTML=gameWinChanceMarkup(g);
+        const row=card.querySelector(".cv-row");if(g&&row&&window.cvToday)row.innerHTML=window.cvToday.rowParts(g,{owner:teamOwner,chance:gameWinChance});
       });
+      if(changed)tips();
     });
   }
 
@@ -1234,7 +1251,7 @@
     for(const offset of [0,1]){const tab=$("competitionDay"+offset);if(tab)tab.setAttribute("aria-pressed",String(slateOffset===offset));}
     const hint=$("competitionDayHint");if(hint)hint.textContent=item?.error?item.error:item?.loading?"Refreshing selected date…":(item?.at?"Updated "+timeSydney(new Date(item.at))+" · ":"")+"Sydney time"+(selectedKey!==todayKey?" · records shown are current":"")+(games.length?". Win chances are pregame estimates. Tap a game for its stats.":"");
     bindSlateSwipe(el);
-    if(!games.length){el.innerHTML='<div class="comp-empty">'+(item?.loading?'Loading this date’s games…':item?.error?'Schedule unavailable. Use Refresh to try again.':'No regular-season or playoff games listed for this Sydney date. Pick another date or use the arrows.')+'</div>';return}
+    if(!games.length){const tips=$("competitionTips");if(tips)tips.hidden=true;el.innerHTML='<div class="comp-empty">'+(item?.loading?'Loading this date’s games…':item?.error?'Schedule unavailable. Use Refresh to try again.':'No regular-season or playoff games listed for this Sydney date. Pick another date or use the arrows.')+'</div>';return}
     const teamLine=name=>{
       const r=records[name]||{w:0,l:0,rank:null};
       return "#"+(r.rank||"—")+"\u00a0·\u00a0"+r.w+"-"+r.l;
@@ -1255,6 +1272,7 @@
       const scores=g.status==="FINAL"||g.status==="IN";
       const status=g.status==="SCHEDULED"?(g.timeTbd?"TIME TBD":timeSydney(g.date)):g.status==="IN"?(g.detail||"LIVE"):g.status==="FINAL"?"FINAL":g.status;
       return '<article class="comp-game '+g.status.toLowerCase()+'" data-game="'+esc(g.id)+'"><div class="comp-game-main">'+
+        (window.cvToday?'<div class="cv-row">'+window.cvToday.rowParts(g,{owner:teamOwner,chance:gameWinChance})+'</div>':'')+
         side(g.away,ao,g.awayScore,"away",scores)+
         side(g.home,ho,g.homeScore,"home",scores)+
         (status?'<div class="comp-game-state">'+esc(status)+'</div>':'')+
@@ -1290,6 +1308,9 @@
 
 
   function saveCompetitionSnapshot(rows,demo=false){
+    // Before the league has loaded, this phone may still remember old owners.
+    // Standings worked out from those must never reach the shared history.
+    if(!demo&&!(recordsUsable(cache.records)&&(typeof cvSyncReady==="undefined"||cvSyncReady)))return null;
     const snapshot={
       key:sydneyKey(new Date()),
       source:regularSeasonStarted()?"regular-season":"season-projection",
@@ -1781,6 +1802,7 @@
   function updateCompetitionTicker(rows,games,recent,demo=false){
     competitionTickerRows=rows;
     window.cvDailyBrief?.render({rows,games,recent,tomorrow:cache.tomorrow,records:cache.records,demo});
+    window.cvToday?.render({rows,games,recent,tomorrow:cache.tomorrow||[],chance:gameWinChance,demo});
     window.cvCompetitionTicker=competitionTickerItems(rows,games,recent,demo);
     if(document.querySelector(".screen.active")?.id==="competitionScreen")setTicker(window.cvCompetitionTicker,"COMP BOARD");
   }

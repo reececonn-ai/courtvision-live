@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>NBA TEAM DRAFT DAY</title>
-<link rel="stylesheet" href="/competition.css?v=comp88">
+<link rel="stylesheet" href="/competition.css?v=comp89">
 <link rel="stylesheet" href="/nbl-hub.css?v=10">
 <style>
 :root{
@@ -4473,7 +4473,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 /* Legacy draft shortcut overlay is permanently retired. */
 .presentation-tools{display:none!important}
 </style>
-<link rel="stylesheet" href="/phone.css?v=1">
+<link rel="stylesheet" href="/phone.css?v=2">
 </head>
 <body>
 <div class="noise"></div><div class="scanlines"></div><div class="flash" id="flash"></div>
@@ -4819,7 +4819,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 
           <article class="comp-race-panel">
             <div class="comp-section-head">
-              <div><span class="comp-section-kicker">RIGHT NOW</span><strong>THE TITLE RACE</strong></div>
+              <div><span class="comp-section-kicker">RIGHT NOW</span><strong>LEADERBOARD</strong></div>
               <small>SORTED BY WIN %</small>
             </div>
             <div class="comp-race" id="competitionRace">
@@ -4843,6 +4843,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
               <label class="comp-date-label" for="competitionGameDate">Pick a date <input type="date" id="competitionGameDate" onchange="pickCompetitionDate(this.value)"></label><button type="button" onclick="refreshCompetitionSlate()" aria-label="Refresh selected game date">Refresh</button>
               <span id="competitionDayHint">Times shown in Sydney time</span>
             </div>
+            <p class="cv-tips" id="competitionTips" hidden></p>
             <div class="comp-watch" id="competitionWatch" aria-label="NBA videos" hidden></div>
             <div class="comp-games" id="competitionGames">
               <div class="comp-empty">Today's NBA games will appear here.</div>
@@ -4851,7 +4852,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
 
         </section>
 
-        
+        <section class="cv-leaders" id="cvLeaders" aria-label="League leaders" hidden></section>
 
 <section class="comp-table-panel">
           <div class="comp-section-head">
@@ -5574,7 +5575,11 @@ function cvApplySnapshot(snapshot,serverVersion=0,force=false){
     currentTeam=state.onTheBoard||null;
     reconcileState();
     // Undo steps from before this change would bring back old owners.
-    if(JSON.stringify(state.assignments||{})!==ownersBefore)state.undoStack=[];
+    if(JSON.stringify(state.assignments||{})!==ownersBefore){
+      state.undoStack=[];
+      // Whatever is on screen was worked out for the old owners, so have it redrawn.
+      queueMicrotask(()=>window.dispatchEvent(new Event("cv-owners-changed")));
+    }
     cvServerSnapshot=snapshot;cvSyncedKey=cvSharedKey();
     try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}catch(_){}
     renderAll();
@@ -7304,13 +7309,14 @@ setTimeout(cvStartSync,80);
 <script src="/daily-availability.js?v=4"></script>
 <script src="/nbl-hub.js?v=11"></script>
 <script src="/season-model.js?v=2"></script>
-<script src="/league-data.js?v=1"></script>
+<script src="/league-data.js?v=2"></script>
+<script src="/today.js?v=1"></script>
 <script src="/daily-brief.js?v=2"></script>
-<script src="/competition.js?v=comp68"></script>
+<script src="/competition.js?v=comp69"></script>
 <script src="/trades.js?v=3"></script>
 <script src="/nerd-studio.js?v=38"></script>
 <script src="/nba-insights.js?v=2"></script>
-<script src="/nba-news.js?v=11" defer></script>
+<script src="/nba-news.js?v=12" defer></script>
 
 <nav class="mobile-nav" aria-label="Main navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()">MORE</button></nav>
 </body>
