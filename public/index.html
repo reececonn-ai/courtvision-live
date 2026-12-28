@@ -5575,7 +5575,11 @@ function cvApplySnapshot(snapshot,serverVersion=0,force=false){
     currentTeam=state.onTheBoard||null;
     reconcileState();
     // Undo steps from before this change would bring back old owners.
-    if(JSON.stringify(state.assignments||{})!==ownersBefore)state.undoStack=[];
+    if(JSON.stringify(state.assignments||{})!==ownersBefore){
+      state.undoStack=[];
+      // Whatever is on screen was worked out for the old owners, so have it redrawn.
+      queueMicrotask(()=>window.dispatchEvent(new Event("cv-owners-changed")));
+    }
     cvServerSnapshot=snapshot;cvSyncedKey=cvSharedKey();
     try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}catch(_){}
     renderAll();

@@ -493,6 +493,15 @@
     }
   }
 
+  // Uses the results already loaded, so this costs no extra requests.
+  function redrawForOwners(){
+    const active=document.querySelector(".screen.active")?.id;
+    if(["competitionScreen","ownerPortfolioScreen"].includes(active))void refreshCompetitionBoard(false);
+    else if(active==="statsForNerdsScreen")void refreshStatsForNerds(false);
+  }
+  window.addEventListener("cv-league-loaded",redrawForOwners);
+  window.addEventListener("cv-owners-changed",redrawForOwners);
+
   function ensureAutoUpdate(){
     if(autoUpdateTimer)return;
     autoUpdateTimer=setInterval(autoUpdateTick,AUTO_UPDATE_MS);
@@ -1299,6 +1308,9 @@
 
 
   function saveCompetitionSnapshot(rows,demo=false){
+    // Before the league has loaded, this phone may still remember old owners.
+    // Standings worked out from those must never reach the shared history.
+    if(!demo&&!(recordsUsable(cache.records)&&(typeof cvSyncReady==="undefined"||cvSyncReady)))return null;
     const snapshot={
       key:sydneyKey(new Date()),
       source:regularSeasonStarted()?"regular-season":"season-projection",
