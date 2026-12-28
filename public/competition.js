@@ -330,6 +330,20 @@
     return {records,games,recent,demo:true};
   }
 
+  // Season-long numbers ESPN sends with the standings, so form never depends on
+  // the handful of days of games loaded for the schedule.
+  function seasonExtras(stats){
+    const find=key=>stats.find(x=>String(x.type||x.name||"").toLowerCase()===key);
+    const num=key=>{const s=find(key),n=Number(s?.value??s?.displayValue);return s&&Number.isFinite(n)?n:null};
+    const text=key=>String(find(key)?.displayValue??find(key)?.summary??"");
+    const ten=text("lasttengames").match(/^(\d+)-(\d+)$/),run=text("streak").match(/^([WL])(\d+)$/);
+    return {
+      pf:num("avgpointsfor"),pa:num("avgpointsagainst"),margin:num("differential"),
+      last10:ten?{w:+ten[1],l:+ten[2]}:null,
+      streak:run?{type:run[1],n:+run[2]}:null
+    };
+  }
+
   function parseStandings(data){
     const records={};
     const entries=[];
@@ -355,7 +369,7 @@
         const summary=String(e.note?.description||e.summary||e.records?.[0]?.summary||"");
         const m=summary.match(/(\d+)\s*[-–]\s*(\d+)/);if(m){w=+m[1];l=+m[2]}
       }
-      if(Number.isFinite(w)&&Number.isFinite(l))records[name]={w,l,rank:Number.isFinite(rank)?rank:null,source:"ESPN"};
+      if(Number.isFinite(w)&&Number.isFinite(l))records[name]={w,l,rank:Number.isFinite(rank)?rank:null,source:"ESPN",...seasonExtras(e.stats)};
     }
     return records;
   }
@@ -543,7 +557,8 @@
         const ownerPreseasonExpected=preseasonExpected;
         const ownerLiveExpected=ownedW+liveRate*remaining;
         w+=ownedW;l+=ownedL;preseasonProjected+=ownerPreseasonExpected;liveProjected+=ownerLiveExpected;variance+=remaining*liveRate*(1-liveRate);
-        return {name,w:r.w,l:r.l,rank:r.rank||null,line,expected:liveExpected,preseasonExpected,liveExpected,ownerW:ownedW,ownerL:ownedL,ownerExpected:ownerLiveExpected,ownerPreseasonExpected,acquiredAtW:Number(epoch.w)||0,acquiredAtL:Number(epoch.l)||0};
+        return {name,w:r.w,l:r.l,rank:r.rank||null,line,expected:liveExpected,preseasonExpected,liveExpected,ownerW:ownedW,ownerL:ownedL,ownerExpected:ownerLiveExpected,ownerPreseasonExpected,acquiredAtW:Number(epoch.w)||0,acquiredAtL:Number(epoch.l)||0,
+          pf:r.pf??null,pa:r.pa??null,margin:r.margin??null,last10:r.last10||null,streak:r.streak||null};
       });
       const winPct=w+l?w/(w+l)*100:0;
       return {name:p.name,w,l,winPct,teams:teamRows,projected:liveProjected,liveProjected,preseasonProjected,variance,probability:0,bankedW:Number(bank.w)||0,bankedL:Number(bank.l)||0};
@@ -640,6 +655,20 @@
         if(margin>=15){if(won)s.blowoutW++;else s.blowoutL++}
       }
     }
+    return out;
+  }
+
+  // Every owned team's last 10 games added together, plus season scoring margin.
+  function ownerSeasonForm(row){
+    const teams=row?.teams||[],out={w:0,l:0,margin:null,hottest:null};
+    let games=0,points=0;
+    for(const t of teams){
+      if(t.last10){out.w+=t.last10.w;out.l+=t.last10.l}
+      const played=t.w+t.l;
+      if(Number.isFinite(t.margin)&&played){games+=played;points+=t.margin*played}
+      if(t.streak?.type==="W"&&t.streak.n>(out.hottest?.streak.n||0))out.hottest=t;
+    }
+    if(games)out.margin=points/games;
     return out;
   }
 
@@ -824,18 +853,16 @@
     syncOwnerProfileSelects(competitionTickerRows||[]);
     if(name)name.textContent=row.name;if(status)status.textContent=row.teams.length+" teams · live competition portfolio";if(mark)mark.textContent=row.winPct.toFixed(1)+"%";
     if(hero&&row.teams[0])hero.setAttribute("style",teamStyle(row.teams[0].name));
-    const form=ownerRecentStats(cache.recent||[],10)[row.name]||{w:0,l:0,games:0,pf:0,pa:0};
-    const streak=ownerStreaks(cache.recent||[])[row.name]||{n:0,type:""};
-    const pointDiff=form.games?form.pf-form.pa:0;
+    const form=ownerSeasonForm(row),hot=form.hottest;
     const metrics=[
       ["LIVE WINNING %",row.winPct.toFixed(1)+"%","Updates after every final"],
       ["COMBINED RECORD",row.w+"–"+row.l,(row.w+row.l)+" owned results"],
       ["PRESEASON PROJECTION",row.preseasonProjected.toFixed(1),"Original combined wins"],
       ["LIVE PROJECTION",row.liveProjected.toFixed(1),"Updates after every final"],
       ["TITLE MODEL",row.probability.toFixed(1)+"%","Advanced season forecast"],
-      ["LAST 10",form.games?form.w+"–"+form.l:"—","Across owned teams"],
-      ["POINT DIFFERENTIAL",form.games?(pointDiff>=0?"+":"")+pointDiff:"—","Recent scored games"],
-      ["CURRENT STREAK",streak.n?streak.n+(streak.type==="W"?"W":"L"):"—","Across the portfolio"],
+      ["TEAMS’ LAST 10",form.w+form.l?form.w+"–"+form.l:"—","Each team’s last 10, combined"],
+      ["SCORING MARGIN",form.margin===null?"—":(form.margin>0?"+":"")+form.margin.toFixed(1),"Points per game this season"],
+      ["HOTTEST TEAM",hot?shortTeam(hot.name)+" W"+hot.streak.n:"—",hot?"Longest active winning run":"No team is on a winning run"],
       ["BANKED RECORD",(row.bankedW||0)+"–"+(row.bankedL||0),"Kept through trades"]
     ];
     const metricsEl=$("ownerPortfolioMetrics");if(metricsEl)metricsEl.innerHTML=metrics.map(x=>'<article><small>'+x[0]+'</small><strong>'+x[1]+'</strong><span>'+x[2]+'</span></article>').join("");
