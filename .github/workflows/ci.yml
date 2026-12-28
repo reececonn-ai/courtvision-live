@@ -29,6 +29,12 @@ jobs:
           node --check public/control.js
           node --check public/watch.js
           node --check public/competition.js
+          node --check public/trades.js
+          node --check public/nerd-studio.js
+          node --check public/nba-news.js
+
+      - name: Run tests
+        run: npm test
 
       - name: Check restored inline CourtVision script
         run: |

@@ -9,11 +9,21 @@
   const majority=()=>Math.floor(eligible().length/2)+1;
   const activeTeam=teamName=>proposals().some(p=>p.status==="voting"&&(p.offeredTeam===teamName||p.requestedTeam===teamName));
   const record=name=>window.cvCompetition?.records?.()[name]||{w:0,l:0};
+  const tally=p=>{const v=Object.values(p.votes||{});return {yes:v.filter(x=>x==="yes").length,no:v.filter(x=>x==="no").length,need:p.needed||majority()}};
+  const approved=p=>p.status==="voting"&&tally(p).yes>=tally(p).need;
+  let working=""; // the proposal this phone is saving or applying
+
+  // Save one change on top of the newest league. See cvCommit in index.html.
+  async function commit(change){
+    const result=await cvCommit(change);
+    if(!result.ok)toast({offline:"No connection, so that wasn't saved. Try again in a moment.",closed:"That trade has already changed. Here is the latest.",busy:"The league is busy. Try again in a moment."}[result.reason]);
+    return result;
+  }
 
   function normalise(){
     state.tradeProposals=Array.isArray(state.tradeProposals)?state.tradeProposals:[];
     state.tradeLedger=state.tradeLedger&&typeof state.tradeLedger==="object"?state.tradeLedger:{banked:{},teams:{},events:[]};
-    for(const p of state.tradeProposals){p.votes=p.votes&&typeof p.votes==="object"?p.votes:{};p.status=p.status||"voting";}
+    for(const p of state.tradeProposals){p.votes=p.votes&&typeof p.votes==="object"?p.votes:{};p.status=p.status&&p.status!=="processing"?p.status:"voting";}
   }
 
   function ownerOptions(selected,exclude=""){
@@ -53,16 +63,24 @@
     root.querySelector('[data-clear-builder]')?.addEventListener('click',()=>{clearBuilder(root);renderBuilder(root)});
   }
 
-  function create(root){
+  async function create(root){
     const requester=root.dataset.requester,partner=root.dataset.partner,offeredTeam=root.dataset.offered,requestedTeam=root.dataset.requested;
     if(!requester||!partner||requester===partner)return;
     if(state.assignments?.[offeredTeam]?.player!==requester||state.assignments?.[requestedTeam]?.player!==partner)return render();
-    if(activeTeam(offeredTeam)||activeTeam(requestedTeam))return render();
+    if(working)return;
     const id="trade-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,7);
     const now=new Date().toISOString();
-    proposals().unshift({id,requester,partner,offeredTeam,requestedTeam,status:"voting",createdAt:now,votes:{[requester]:"yes"},electorate:eligible(),needed:majority(),recordsAtProposal:{[offeredTeam]:record(offeredTeam),[requestedTeam]:record(requestedTeam)}});
-    state.lastAction=requester+" proposed a trade with "+partner;
-    clearBuilder(root);saveState();render();
+    working=id;
+    const saved=await commit(()=>{
+      if(proposals().some(p=>p.id===id))return true;
+      if(activeTeam(offeredTeam)||activeTeam(requestedTeam))return false;
+      if(state.assignments?.[offeredTeam]?.player!==requester||state.assignments?.[requestedTeam]?.player!==partner)return false;
+      proposals().unshift({id,requester,partner,offeredTeam,requestedTeam,status:"voting",createdAt:now,votes:{[requester]:"yes"},electorate:eligible(),needed:majority(),recordsAtProposal:{[offeredTeam]:record(offeredTeam),[requestedTeam]:record(requestedTeam)}});
+      state.lastAction=requester+" proposed a trade with "+partner;
+    });
+    working="";
+    if(saved.ok)clearBuilder(root);
+    render();
   }
 
   function voteRows(p){
@@ -75,31 +93,59 @@
     if(p.status==="rejected")return '<strong>VOTE REJECTED</strong><span>'+no+' rejected · '+yes+' approved.</span>';
     if(p.status==="withdrawn")return '<strong>WITHDRAWN</strong><span>The teams stayed with their owners.</span>';
     if(p.status==="invalid")return '<strong>TRADE EXPIRED</strong><span>'+esc(p.error||"Team ownership changed before completion.")+'</span>';
-    if(p.status==="processing")return '<strong>APPLYING TRADE…</strong><span>Refreshing the official records and locking the handover.</span>';
+    if(approved(p))return working===p.id?'<strong>APPLYING TRADE…</strong><span>Checking the official records and locking the handover.</span>':'<strong>APPROVED · NOT APPLIED YET</strong><span>Waiting for up-to-date NBA records so nobody loses wins. No teams have moved.</span>';
     return '<strong>'+yes+' / '+need+' approvals</strong><span>'+no+' rejection'+(no===1?"":"s")+' · majority of '+((p.electorate||eligible()).length)+' required</span>';
   }
   function proposalCard(p){
     const live=p.status==="voting";
     return '<article class="trade-proposal '+esc(p.status)+'" data-trade-id="'+esc(p.id)+'"><div class="trade-proposal-head"><div><small>'+new Intl.DateTimeFormat("en-AU",{timeZone:"Australia/Sydney",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date(p.createdAt))+'</small><h3>'+esc(p.requester)+' ↔ '+esc(p.partner)+'</h3></div><div class="trade-vote-status">'+statusText(p)+'</div></div>'+
       '<div class="trade-preview">'+compactTeam(p.offeredTeam,p.requester+" sends")+'<div class="trade-swap-mark" aria-hidden="true">⇄</div>'+compactTeam(p.requestedTeam,p.partner+" sends")+'</div>'+
-      (live?voteRows(p):'')+(live?'<button type="button" class="trade-withdraw" data-trade-withdraw="'+esc(p.id)+'">Withdraw proposal</button>':'')+'</article>';
+      (live?voteRows(p):'')+(approved(p)&&working!==p.id?'<button type="button" class="trade-submit" data-trade-finish="'+esc(p.id)+'">Finish this trade</button>':'')+(live?'<button type="button" class="trade-withdraw" data-trade-withdraw="'+esc(p.id)+'">Withdraw proposal</button>':'')+'</article>';
   }
 
   async function cast(id,voter,choice){
-    const p=proposals().find(x=>x.id===id);if(!p||p.status!=="voting"||!(p.electorate||eligible()).includes(voter))return;
-    p.votes[voter]=choice;
-    const yes=Object.values(p.votes).filter(v=>v==="yes").length,no=Object.values(p.votes).filter(v=>v==="no").length,need=p.needed||majority();
-    if(no>=need){p.status="rejected";p.resolvedAt=new Date().toISOString();state.lastAction="Trade vote rejected";saveState();render();return}
-    if(yes<need){saveState();render();return}
-    p.status="processing";render();
+    if(working)return;
+    working=id;
+    const saved=await commit(()=>{
+      normalise();
+      const p=proposals().find(x=>x.id===id);
+      if(!p||p.status!=="voting"||!(p.electorate||eligible()).includes(voter))return false;
+      p.votes[voter]=choice;
+      const {no,need}=tally(p);
+      if(no>=need){p.status="rejected";p.resolvedAt=new Date().toISOString();state.lastAction="Trade vote rejected"}
+      return approved(p)?"approved":"counted";
+    });
+    working="";render();
+    if(saved.ok&&saved.value==="approved")await finish(id);
+  }
+
+  // Apply an approved trade. Wins are banked from the official records, so without
+  // current records the trade waits instead of moving wins to the wrong owner.
+  async function finish(id){
+    if(working)return;
+    working=id;render();
     try{
       await window.refreshCompetitionBoard?.(true);
-      const result=window.cvCompetition?.executeTrade(p);if(!result)throw new Error("Competition data is not ready");
-      p.status="completed";p.resolvedAt=result.at;
-      p.result={requesterKept:result.offeredRecord,partnerKept:result.requestedRecord};
-      state.lastAction=p.requester+" traded "+p.offeredTeam+" for "+p.requestedTeam;
-      saveState();render();
-    }catch(error){p.status="invalid";p.error=error?.message||"Trade could not be applied";p.resolvedAt=new Date().toISOString();saveState();render();}
+      if(!window.cvCompetition?.recordsFresh?.()){toast("NBA records aren't loading. The trade is approved and will wait.");return}
+      const saved=await commit(()=>{
+        normalise();
+        const p=proposals().find(x=>x.id===id);if(!p||!approved(p))return false;
+        try{
+          const result=window.cvCompetition.executeTrade(p);
+          p.status="completed";p.resolvedAt=result.at;
+          p.result={requesterKept:result.offeredRecord,partnerKept:result.requestedRecord};
+          state.lastAction=p.requester+" traded "+p.offeredTeam+" for "+p.requestedTeam;
+        }catch(error){p.status="invalid";p.error=error?.message||"Trade could not be applied";p.resolvedAt=new Date().toISOString()}
+        return true;
+      });
+      if(saved.ok)void window.refreshCompetitionBoard?.(false);
+    }finally{working="";render()}
+  }
+  async function withdraw(id){
+    if(working)return;
+    working=id;
+    await commit(()=>{const p=proposals().find(x=>x.id===id);if(!p||p.status!=="voting")return false;p.status="withdrawn";p.resolvedAt=new Date().toISOString()});
+    working="";render();
   }
 
   function render(){
@@ -109,7 +155,8 @@
     const all=proposals();
     board.innerHTML=all.length?all.map(proposalCard).join(""):'<div class="trade-empty"><strong>No trades on the table.</strong><span>Build a one-for-one swap above and send it to the league for a majority vote.</span></div>';
     root.querySelectorAll("[data-trade-vote]").forEach(b=>b.addEventListener("click",()=>void cast(b.dataset.tradeVote,b.dataset.voter,b.dataset.choice)));
-    root.querySelectorAll("[data-trade-withdraw]").forEach(b=>b.addEventListener("click",()=>{const p=proposals().find(x=>x.id===b.dataset.tradeWithdraw);if(p&&p.status==="voting"){p.status="withdrawn";p.resolvedAt=new Date().toISOString();saveState();render();}}));
+    root.querySelectorAll("[data-trade-finish]").forEach(b=>b.addEventListener("click",()=>void finish(b.dataset.tradeFinish)));
+    root.querySelectorAll("[data-trade-withdraw]").forEach(b=>b.addEventListener("click",()=>void withdraw(b.dataset.tradeWithdraw)));
   }
 
   function clearBuilder(root){if(root)Object.assign(root.dataset,{requester:'',offered:'',partner:'',requested:''})}
@@ -123,5 +170,5 @@
     for(const p of proposals()){if(p.requester===from)p.requester=to;if(p.partner===from)p.partner=to;p.electorate=(p.electorate||[]).map(n=>n===from?to:n);if(p.votes?.[from]){p.votes[to]=p.votes[from];delete p.votes[from];}}
   }
   window.openTradeDesk=open;
-  window.cvTrades={render,renameOwner,cast};
+  window.cvTrades={render,renameOwner,cast,finish};
 })();

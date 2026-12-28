@@ -5129,6 +5129,13 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
     </div>
 
     <div class="section" style="margin-top:18px">
+      <h3>League backups</h3>
+      <div class="tiny" style="margin-bottom:8px;line-height:1.5">A copy is saved before the first change each day, and before any reset. Restoring puts back teams, prices, names and trades. NBA results are not affected.</div>
+      <div class="field"><label for="backupSelect">Backup</label><select id="backupSelect"><option value="">Loading…</option></select></div>
+      <button class="btn secondary" onclick="restoreBackup()">Restore this backup</button>
+    </div>
+
+    <div class="section" style="margin-top:18px">
       <h3>Draft history</h3>
       <div class="history" id="history"></div>
     </div>
@@ -5298,21 +5305,30 @@ const wheelImages={};
    COURTVISION LIVE SYNC — Cloudflare is transport only; the original UI remains intact.
    ===================================================================================== */
 const CV_SYNC_SCHEMA="courtvision-old-ui-v1";
+const CV_LEAGUE_ROOM="draft-4e6u6d5p46"; // the league everyone shares; other rooms need ?room=
 const CV_SYNC_CLIENT=sessionStorage.getItem("courtvisionSyncClient")||crypto.randomUUID();
 sessionStorage.setItem("courtvisionSyncClient",CV_SYNC_CLIENT);
+// Rules that keep six phones in agreement:
+//  1. Nothing is saved until the league has been loaded from the server.
+//  2. Every save says which version it edited. If someone else saved first, the
+//     server refuses it and this phone loads the newer league instead.
+//  3. Nothing is sent when nothing changed, so just looking never writes.
 let cvSyncApplying=false,cvSyncReady=false,cvSyncTimer=null,cvSyncSocket=null,cvSyncRev=0,cvSyncServerVersion=0;
+let cvSyncInFlight=null,cvSyncedKey="",cvServerSnapshot=null,cvPendingRenames=[],cvAllowReset=false,cvCommitDepth=0;
+let cvSaveRetryMs=0,cvBootTimer=null,cvBootDelay=1500,cvSocketTimer=null,cvSocketDelay=1200,cvHiddenAt=0;
+const cvSentSaves=new Map(); // rev -> what was sent, so a lost reply is not mistaken for someone else's change
 
 function cvSyncRoom(){
-  const params=new URLSearchParams(location.search);
-  let room=String(params.get("room")||localStorage.getItem("courtvision-room")||"").toLowerCase().replace(/[^a-z0-9-]/g,"").slice(0,40);
+  let room=String(new URLSearchParams(location.search).get("room")||"").toLowerCase().replace(/[^a-z0-9-]/g,"").slice(0,40);
   if(room.length<6){
-    room="draft-"+Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(36).padStart(2,"0")).join("").slice(0,10);
+    room=CV_LEAGUE_ROOM;
     const u=new URL(location.href);u.searchParams.set("room",room);history.replaceState(null,"",u);
   }
   localStorage.setItem("courtvision-room",room);
   return room;
 }
 const CV_SYNC_ROOM=cvSyncRoom();
+const cvRoomUrl=(path="")=>"/api/rooms/"+encodeURIComponent(CV_SYNC_ROOM)+path;
 
 function cvSharedSnapshot(){
   return {
@@ -5334,30 +5350,118 @@ function cvSharedSnapshot(){
       barrelCurrent:state.barrelCurrent||null,
       onTheBoard:state.onTheBoard||null,
       liveSpin:state.liveSpin?JSON.parse(JSON.stringify(state.liveSpin)):null,
-      competitionSnapshots:JSON.parse(JSON.stringify(state.competitionSnapshots||[])),
+      // Daily standings history is stored by the server, not resent with each save.
       tradeProposals:JSON.parse(JSON.stringify(state.tradeProposals||[])),
       tradeLedger:JSON.parse(JSON.stringify(state.tradeLedger||{banked:{},teams:{},events:[]}))
     }
   };
 }
 
+// A fingerprint of everything the league shares. Empty bookkeeping that every
+// phone fills in for itself is ignored, so it never counts as a change.
+function cvSharedKey(){
+  const draft=cvSharedSnapshot().draft,ledger=draft.tradeLedger||{};
+  draft.tradeLedger={
+    banked:Object.fromEntries(Object.entries(ledger.banked||{}).filter(([,b])=>+b?.w||+b?.l)),
+    teams:Object.fromEntries(Object.entries(ledger.teams||{}).filter(([,t])=>t?.at!=="season-start")),
+    events:ledger.events||[]
+  };
+  return JSON.stringify(draft);
+}
+function cvNotice(message){
+  if(cvNotice.last===message&&Date.now()-cvNotice.at<6000)return;
+  cvNotice.last=message;cvNotice.at=Date.now();
+  if(typeof toast==="function"&&document.getElementById("toast"))toast(message);
+}
+
 function cvSchedulePush(){
   if(!cvSyncReady||cvSyncApplying)return;
   clearTimeout(cvSyncTimer);
-  cvSyncTimer=setTimeout(cvPushNow,110);
+  cvSyncTimer=setTimeout(()=>void cvPushNow(),110);
 }
 
+// Resolves to "saved", "same", "conflict", "offline" or "not-ready".
 async function cvPushNow(){
-  if(!cvSyncReady||cvSyncApplying)return;
-  const snapshot=cvSharedSnapshot();
+  if(!cvSyncReady||cvSyncApplying)return "not-ready";
+  clearTimeout(cvSyncTimer);cvSyncTimer=null;
+  while(cvSyncInFlight)await cvSyncInFlight;
+  const key=cvSharedKey();
+  if(key===cvSyncedKey&&!cvPendingRenames.length)return "same";
+  cvSyncInFlight=cvSendSave(key).finally(()=>{cvSyncInFlight=null});
+  return cvSyncInFlight;
+}
+
+async function cvSendSave(key,secondTry=false){
+  const snapshot=cvSharedSnapshot(),renames=[...cvPendingRenames],reset=cvAllowReset;
+  while(cvSentSaves.has(snapshot.rev))snapshot.rev++;
   cvSyncRev=Math.max(cvSyncRev,snapshot.rev);
+  cvSentSaves.set(snapshot.rev,key);
+  if(cvSentSaves.size>20)cvSentSaves.delete(cvSentSaves.keys().next().value);
+  let status=0,data=null;
   try{
-    await fetch("/api/rooms/"+encodeURIComponent(CV_SYNC_ROOM),{
+    const res=await fetch(cvRoomUrl(),{
       method:"PUT",
       headers:{"content-type":"application/json"},
-      body:JSON.stringify({state:{sharedSnapshot:snapshot}})
+      body:JSON.stringify({baseVersion:cvSyncServerVersion,renames,reset,state:{sharedSnapshot:snapshot}}),
+      signal:AbortSignal.timeout(12000)
     });
-  }catch(e){console.warn("CourtVision live sync push failed",e)}
+    status=res.status;data=await res.json();
+  }catch(e){console.warn("CourtVision save failed",e)}
+
+  if(status===409&&data?.state){
+    const server=data.state,theirs=server.sharedSnapshot;
+    // Our earlier save arrived but its reply was lost: carry on from there.
+    if(!secondTry&&theirs?.origin===CV_SYNC_CLIENT&&cvSentSaves.has(theirs.rev)){
+      cvSyncServerVersion=Number(server.version)||cvSyncServerVersion;
+      cvSyncedKey=cvSentSaves.get(theirs.rev);cvServerSnapshot=theirs;
+      if(cvSyncedKey===key){cvPendingRenames=[];cvAllowReset=false;return "saved"}
+      return cvSendSave(key,true);
+    }
+    cvPendingRenames=[];cvAllowReset=false;cvSaveRetryMs=0;
+    cvTakeServerState(server,true);
+    if(!cvCommitDepth)cvNotice("Someone else changed the league first. Check it, then try again.");
+    return "conflict";
+  }
+  if(status!==200||!data?.ok){
+    cvSaveRetryMs=Math.min(30000,(cvSaveRetryMs||1500)*2);
+    if(!cvCommitDepth){
+      cvNotice("No connection. Still trying to save…");
+      clearTimeout(cvSyncTimer);cvSyncTimer=setTimeout(()=>void cvPushNow(),cvSaveRetryMs);
+    }
+    return "offline";
+  }
+  cvSaveRetryMs=0;cvPendingRenames=cvPendingRenames.slice(renames.length);cvAllowReset=false;
+  const version=Number(data.version||data.state?.version||0);
+  if(version>=cvSyncServerVersion){cvSyncServerVersion=version;cvSyncedKey=key;cvServerSnapshot=snapshot}
+  return "saved";
+}
+
+// Make one change safely when several people may act at once (votes, trades).
+// `change` edits the state and returns false if it no longer applies. If someone
+// else saves first, their version is loaded and the change is made again on top.
+async function cvCommit(change){
+  if(!cvSyncReady)return {ok:false,reason:"offline"};
+  cvCommitDepth++;
+  try{
+    for(let attempt=0;attempt<6;attempt++){
+      const earlier=await cvPushNow();
+      if(earlier==="offline"||earlier==="not-ready")return {ok:false,reason:"offline"};
+      const value=change();
+      if(value===false)return {ok:false,reason:"closed"};
+      const result=await cvPushNow();
+      if(result==="saved"||result==="same"){
+        try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}catch(_){}
+        return {ok:true,value};
+      }
+      if(result!=="conflict"){
+        // Not saved, so do not pretend it was: go back to the last shared league.
+        if(cvServerSnapshot)cvApplySnapshot(cvServerSnapshot,cvSyncServerVersion,true);
+        return {ok:false,reason:"offline"};
+      }
+      await new Promise(done=>setTimeout(done,60+Math.random()*180));
+    }
+    return {ok:false,reason:"busy"};
+  }finally{cvCommitDepth--}
 }
 
 let cvRemoteSpinFrame=0,cvRemoteSpinId=null;
@@ -5422,17 +5526,21 @@ function cvMergeCompetitionSnapshots(localList,remoteList){
     .slice(-120);
 }
 
-function cvApplySnapshot(snapshot,serverVersion=0){
+function cvApplySnapshot(snapshot,serverVersion=0,force=false){
   if(!snapshot||snapshot.schema!==CV_SYNC_SCHEMA||!snapshot.draft)return;
   const sv=Number(serverVersion||0);
   if(sv>0){
-    if(sv<cvSyncServerVersion)return;
+    if(!force&&sv<=cvSyncServerVersion)return;
+    // The echo of our own save: note it without undoing newer edits made here.
+    if(!force&&snapshot.origin===CV_SYNC_CLIENT&&cvSentSaves.has(snapshot.rev)&&cvSyncInFlight){
+      cvSyncServerVersion=sv;cvSyncedKey=cvSentSaves.get(snapshot.rev);cvServerSnapshot=snapshot;return;
+    }
     cvSyncServerVersion=Math.max(cvSyncServerVersion,sv);
-  }else{
-    if(Number(snapshot.rev||0)<cvSyncRev)return;
-  }
+  }else if(!force&&Number(snapshot.rev||0)<cvSyncRev)return;
   cvSyncRev=Math.max(cvSyncRev,Number(snapshot.rev||0));
-  if(snapshot.origin===CV_SYNC_CLIENT)return;
+  if(cvSyncReady&&cvSyncedKey&&!cvCommitDepth&&!cvSyncInFlight&&!force&&cvSharedKey()!==cvSyncedKey)
+    cvNotice("Someone else changed the league first. Check it, then try again.");
+  const ownersBefore=JSON.stringify(state.assignments||{});
   const d=snapshot.draft;
   cvSyncApplying=true;
   try{
@@ -5458,6 +5566,9 @@ function cvApplySnapshot(snapshot,serverVersion=0){
     state.tradeLedger=d.tradeLedger&&typeof d.tradeLedger==="object"?JSON.parse(JSON.stringify(d.tradeLedger)):state.tradeLedger||{banked:{},teams:{},events:[]};
     currentTeam=state.onTheBoard||null;
     reconcileState();
+    // Undo steps from before this change would bring back old owners.
+    if(JSON.stringify(state.assignments||{})!==ownersBefore)state.undoStack=[];
+    cvServerSnapshot=snapshot;cvSyncedKey=cvSharedKey();
     try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}catch(_){}
     renderAll();
 
@@ -5560,41 +5671,75 @@ async function runDraftPreflight(){
   if(mini){mini.textContent=fail?"Preflight found an issue. Open to review.":warn?"Preflight passed with warnings.":"READY FOR DRAFT ✓";mini.style.color=fail?"#ff7187":warn?"#ffc85d":"#69e3a3"}
 }
 
-function cvConnectSocket(){
-  try{cvSyncSocket?.close()}catch(_){}
-  const protocol=location.protocol==="https:"?"wss:":"ws:";
-  const ws=new WebSocket(protocol+"//"+location.host+"/ws/rooms/"+encodeURIComponent(CV_SYNC_ROOM)+"/socket");
-  cvSyncSocket=ws;
-  updateRoomConnection("connecting");
-  ws.addEventListener("open",()=>updateRoomConnection("connected"));
-  ws.addEventListener("message",e=>{
-    if(e.data==="pong")return;
-    try{
-      const msg=JSON.parse(e.data);
-      if(msg.type==="state"&&msg.state?.sharedSnapshot)cvApplySnapshot(msg.state.sharedSnapshot,msg.state.version);
-    }catch(_){}
-  });
-  ws.addEventListener("close",()=>{updateRoomConnection("offline");setTimeout(cvConnectSocket,1200)});
-  ws.addEventListener("error",()=>{updateRoomConnection("offline");try{ws.close()}catch(_){}});
+function cvTakeServerState(server,force=false){
+  if(!server||typeof server!=="object")return false;
+  const version=Number(server.version)||0,snapshot=server.sharedSnapshot;
+  if(snapshot?.schema===CV_SYNC_SCHEMA&&snapshot.draft){
+    const first=!cvSyncReady;
+    cvApplySnapshot(snapshot,version,force||first);
+    cvSyncReady=true;cvBootDelay=1500;clearTimeout(cvBootTimer);
+    if(first)window.dispatchEvent(new Event("cv-league-loaded"));
+    return true;
+  }
+  if(!cvSyncReady){
+    // The server answered and this room is brand new, so it is safe to start it.
+    cvSyncServerVersion=version;cvSyncedKey="";cvSyncReady=true;clearTimeout(cvBootTimer);
+    void cvPushNow();
+  }
+  return true;
 }
 
-async function cvStartSync(){
-  let applied=false;
-  try{
-    const res=await fetch("/api/rooms/"+encodeURIComponent(CV_SYNC_ROOM),{cache:"no-store"});
-    if(res.ok){
-      const data=await res.json();
-      const snapshot=data?.state?.sharedSnapshot;
-      if(snapshot?.schema===CV_SYNC_SCHEMA){
-        cvApplySnapshot(snapshot,data.state?.version||0);
-        applied=true;
-      }
-    }
-  }catch(e){console.warn("CourtVision live sync bootstrap failed",e)}
-  cvSyncReady=true;
-  cvConnectSocket();
-  if(!applied)cvPushNow();
+function cvConnectSocket(){
+  clearTimeout(cvSocketTimer);
+  const protocol=location.protocol==="https:"?"wss:":"ws:";
+  const old=cvSyncSocket;
+  const ws=new WebSocket(protocol+"//"+location.host+"/ws/rooms/"+encodeURIComponent(CV_SYNC_ROOM)+"/socket");
+  cvSyncSocket=ws;
+  try{old?.close()}catch(_){}
+  updateRoomConnection("connecting");
+  ws.addEventListener("open",()=>{if(ws===cvSyncSocket){cvSocketDelay=1200;updateRoomConnection("connected")}});
+  ws.addEventListener("message",e=>{
+    if(ws!==cvSyncSocket||e.data==="pong")return;
+    try{
+      const msg=JSON.parse(e.data);
+      if(msg.type==="state")cvTakeServerState(msg.state);
+    }catch(err){console.warn("CourtVision update could not be read",err)}
+  });
+  ws.addEventListener("close",()=>{
+    if(ws!==cvSyncSocket)return;
+    updateRoomConnection("offline");
+    cvSocketTimer=setTimeout(cvConnectSocket,cvSocketDelay+Math.random()*400);
+    cvSocketDelay=Math.min(30000,cvSocketDelay*1.7);
+  });
+  ws.addEventListener("error",()=>{try{ws.close()}catch(_){}});
 }
+
+// Load the league. Until this works, this phone shows its last copy and saves nothing.
+async function cvStartSync(){
+  clearTimeout(cvBootTimer);
+  try{
+    const res=await fetch(cvRoomUrl(),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+    const data=res.ok?await res.json():null;
+    if(!data?.ok||!cvTakeServerState(data.state))throw new Error("HTTP "+res.status);
+  }catch(e){
+    console.warn("CourtVision could not load the league yet",e);
+    if(!cvSyncReady){
+      cvBootTimer=setTimeout(cvStartSync,cvBootDelay);
+      cvBootDelay=Math.min(20000,cvBootDelay*1.8);
+    }
+  }
+  if(!cvSyncSocket)cvConnectSocket();
+}
+// Phones drop their connection in the background. Catch up as soon as they return.
+function cvWakeSync(){
+  if(document.hidden){cvHiddenAt=Date.now();return}
+  const away=cvHiddenAt?Date.now()-cvHiddenAt:0;cvHiddenAt=0;
+  if(!cvSyncSocket)return;
+  if(away>30000||!cvSyncReady)void cvStartSync();
+  if(away>30000||cvSyncSocket.readyState>1){cvSocketDelay=1200;cvConnectSocket()}
+}
+document.addEventListener("visibilitychange",cvWakeSync);
+window.addEventListener("online",()=>{cvHiddenAt=1;cvWakeSync()});
 function persist(){
   try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}catch(e){console.warn("persist failed",e)}
   cvSchedulePush();
@@ -6018,6 +6163,8 @@ function setLastAction(text){
 }
 function undoLastAction(){
   if(!state.undoStack?.length)return toast("Nothing to undo");
+  const lost=Object.keys(state.assignments).length-Object.keys(state.undoStack.at(-1).snapshot?.assignments||{}).length;
+  if(isDraftComplete()&&lost>0){state.undoStack=[];return toast("The draft is finished, so picks can't be undone")}
   const entry=state.undoStack.pop(),s=entry.snapshot;
   state.players=s.players;state.available=s.available;state.passed=s.passed;state.assignments=s.assignments;state.history=s.history;
   state.barrelQueue=s.barrelQueue||[];state.barrelOrder=s.barrelOrder||state.barrelOrder||[];
@@ -6953,8 +7100,30 @@ function unlockAdminSettings(){
   if(input?.value!=="1122"){if(error)error.textContent="Incorrect PIN";if(input){input.value="";input.focus()}return}
   adminSettingsUnlocked=true;document.querySelector("#settingsModal .settings-card")?.classList.remove("admin-locked");
   const gate=document.getElementById("adminPinGate");if(gate)gate.hidden=true;if(error)error.textContent="";
+  void loadBackups();
 }
-function openSettings(){buildPeopleEditor();buildTeamEditorSelect();buildAdminTeamSelect();loadTeamEditor();document.getElementById("teamCapInput").value=state.teamCap;const ss=document.getElementById("starterSourceSelect");if(ss)ss.value=state.starterSource;const ls=document.getElementById("layoutSelect");if(ls)ls.value=document.body.classList.contains("readable")?"readable":"classic";const zs=document.getElementById("zoomSelect");if(zs)zs.value=localStorage.getItem("nbaDraftZoom")||"m";const modal=document.getElementById("settingsModal"),card=modal?.querySelector(".settings-card"),gate=document.getElementById("adminPinGate"),pin=document.getElementById("adminPinInput");if(card)card.classList.toggle("admin-locked",!adminSettingsUnlocked);if(gate)gate.hidden=adminSettingsUnlocked;if(pin&&!adminSettingsUnlocked){pin.value="";setTimeout(()=>pin.focus(),40)}modal?.classList.add("open");renderHistory();renderDataStatus()}
+async function loadBackups(){
+  const select=document.getElementById("backupSelect");if(!select)return;
+  try{
+    const res=await fetch(cvRoomUrl("/backups"),{cache:"no-store"}),data=await res.json();
+    if(!data.ok)throw new Error("unavailable");
+    const when=d=>new Intl.DateTimeFormat("en-AU",{timeZone:"Australia/Sydney",weekday:"short",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date(d));
+    select.innerHTML=data.backups.length
+      ?data.backups.map(b=>'<option value="'+escapeAttr(b.key)+'">'+escapeHtml(when(b.savedAt)+" · "+b.teams+" teams"+(b.reason!=="daily"?" · "+b.reason:""))+'</option>').join("")
+      :'<option value="">No backups yet. The first is saved with the next change.</option>';
+  }catch(e){select.innerHTML='<option value="">Backups could not be loaded</option>'}
+}
+async function restoreBackup(){
+  const select=document.getElementById("backupSelect");if(!select?.value)return toast("Choose a backup first");
+  if(!confirm("Put the league back to "+select.selectedOptions[0].textContent+"? Everyone will see it straight away. A copy of the league as it is now is saved first."))return;
+  try{
+    const res=await fetch(cvRoomUrl("/restore"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({key:select.value})}),data=await res.json();
+    if(!data.ok)throw new Error(data.error||"failed");
+    cvTakeServerState(data.state,true);
+    toast("Backup restored");void loadBackups();void window.refreshCompetitionBoard?.(false);
+  }catch(e){toast("The backup was not restored. Nothing has changed.")}
+}
+function openSettings(){if(adminSettingsUnlocked)void loadBackups();buildPeopleEditor();buildTeamEditorSelect();buildAdminTeamSelect();loadTeamEditor();document.getElementById("teamCapInput").value=state.teamCap;const ss=document.getElementById("starterSourceSelect");if(ss)ss.value=state.starterSource;const ls=document.getElementById("layoutSelect");if(ls)ls.value=document.body.classList.contains("readable")?"readable":"classic";const zs=document.getElementById("zoomSelect");if(zs)zs.value=localStorage.getItem("nbaDraftZoom")||"m";const modal=document.getElementById("settingsModal"),card=modal?.querySelector(".settings-card"),gate=document.getElementById("adminPinGate"),pin=document.getElementById("adminPinInput");if(card)card.classList.toggle("admin-locked",!adminSettingsUnlocked);if(gate)gate.hidden=adminSettingsUnlocked;if(pin&&!adminSettingsUnlocked){pin.value="";setTimeout(()=>pin.focus(),40)}modal?.classList.add("open");renderHistory();renderDataStatus()}
 function closeSettings(){document.getElementById("settingsModal").classList.remove("open")}
 function isSettingsOpen(){return document.getElementById("settingsModal")?.classList.contains("open")}
 function buildPeopleEditor(){
@@ -6991,6 +7160,7 @@ function savePeople(){
     if(oldName!==newName){window.cvTrades?.renameOwner(oldName,newName);renames.push([oldName,newName]);Object.values(state.assignments).forEach(a=>{if(a.player===oldName)a.player=newName});state.barrelOrder=state.barrelOrder.map(n=>n===oldName?newName:n)}
     if(oldBudget!==newBudget)budgets.push([newName,oldBudget,newBudget]);
   });
+  cvPendingRenames.push(...renames); // the server renames its saved history too
   // Keep owner labels in the locally retained historical snapshots consistent.
   if(renames.length){
     const lookup=new Map(renames);
@@ -7068,6 +7238,7 @@ function resetDraft(){
   const keep=(({teamContent,sound,liveRosters,liveDepth,liveInjuries,playerStats,liveMeta,liveSyncAt,teamCap,presentationMode,starterSource,curatedVersion})=>({teamContent,sound,liveRosters,liveDepth,liveInjuries,playerStats,liveMeta,liveSyncAt,teamCap,presentationMode,starterSource,curatedVersion}))(state);
   const players=state.players.map(p=>({name:p.name,budget:p.budget,remaining:p.budget,teams:[]}));
   state={...freshState(),...keep,players,undoStack:[],lastAction:"Draft reset",paused:false,barrelQueue:[],barrelOrder:[],barrelCurrent:null,onTheBoard:null,lastScreen:"homeScreen"};
+  cvAllowReset=true;
   currentTeam=null;reconcileState();saveState();applyRuntimeModes();showScreen("homeScreen");toast("Draft reset · players and budgets kept");
 }
 function exportResults(){
@@ -7124,8 +7295,8 @@ setTimeout(cvStartSync,80);
 </script>
 <script src="/daily-availability.js?v=4"></script>
 <script src="/nbl-hub.js?v=11"></script>
-<script src="/competition.js?v=comp63"></script>
-<script src="/trades.js?v=2"></script>
+<script src="/competition.js?v=comp64"></script>
+<script src="/trades.js?v=3"></script>
 <script src="/nerd-studio.js?v=35"></script>
 <script src="/nba-insights.js?v=1"></script>
 <script src="/nba-news.js?v=9" defer></script>
