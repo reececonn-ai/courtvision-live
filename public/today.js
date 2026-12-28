@@ -63,17 +63,19 @@
     const own=new Set(row.teams.map(t=>t.name));
     return [...day.games].sort((a,b)=>new Date(a.date)-new Date(b.date)).flatMap(g=>["away","home"].filter(side=>own.has(g[side])).map(side=>{
       const home=g.status==="SCHEDULED"?tip(g).home:null;
-      return {team:g[side],state:g.status==="FINAL"?(g[side+"Winner"]?"won":"lost"):g.status==="IN"?"live":"next",chance:home===null?null:side==="home"?home:100-home,time:clock(g.date)};
+      const ahead=side==="home"?g.homeScore-g.awayScore:g.awayScore-g.homeScore;
+      return {team:g[side],ahead,state:g.status==="FINAL"?(g[side+"Winner"]?"won":"lost"):g.status==="IN"?"live":"next",chance:home===null?null:side==="home"?home:100-home,time:clock(g.date)};
     }));
   }
   function ownerLine(row,day=shownDay()){
     const list=ownerGames(row,day);
     if(!list.length)return '<span class="cv-mini-none">No games '+day.word+'</span>';
-    return list.map(x=>'<span class="cv-mini is-'+x.state+'">'+logo(x.team,nick(x.team))+'<b>'+(x.state==="won"?"W":x.state==="lost"?"L":x.state==="live"?"Live":x.chance===null?esc(x.time):x.chance+"%")+'</b></span>').join("");
+    return list.map(x=>'<span class="cv-mini is-'+x.state+'">'+logo(x.team,nick(x.team))+'<b>'+(x.state==="won"?"W":x.state==="lost"?"L":x.state==="live"?(x.ahead>0?"+"+x.ahead:x.ahead<0?"−"+-x.ahead:"Level"):x.chance===null?esc(x.time):x.chance+"%")+'</b></span>').join("");
   }
   function legend(day=shownDay()){
     if(!day.games.length)return "";
     const waiting=day.games.some(g=>g.status==="SCHEDULED"),Day=day.word==="today"?"Today’s":"Tomorrow’s";
+    if(day.games.some(g=>g.status==="IN"))return "Gold numbers are games on now, and how many points that team is up or down.";
     return waiting?Day+" games are under each name, with the chance of winning.":Day+" results are under each name.";
   }
 

@@ -22,6 +22,7 @@
   let seasonMemoryLoadedAt=0;
   let seasonMemoryRaw=[];
   const AUTO_UPDATE_MS=2*60*1000;
+  const LIVE_UPDATE_MS=45*1000; // while a game is on
   const SEASON_MEMORY_MS=60*1000;
 
   const $=id=>document.getElementById(id);
@@ -379,15 +380,17 @@
     const values=lines.map(x=>x.value===null||x.value===undefined||x.value===""?NaN:Number(x.value));
     return values.every(Number.isFinite)&&values.reduce((a,b)=>a+b,0)===Number(team.score)?values:null;
   }
+  // A day's scores arrive as "132", a team's schedule as {value:132}.
+  const points=side=>Number(side?.score?.value??side?.score)||0;
   function parseScoreboard(data,includePlayoffs=false){
     const out=[];
     for(const ev of data?.events||[]){
       const comp=ev.competitions?.[0];if(!comp)continue;
+      const seasonType=Number(ev.season?.type??ev.seasonType?.type??data?.season?.type??0);
       // The NBA Cup final is a bonus game: it is not in the standings or anyone's record.
-      if((comp.notes||[]).some(n=>/cup.*championship|championship.*cup/i.test(String(n?.headline||"")))&&Number(ev.season?.type)===2)continue;
+      if((comp.notes||[]).some(n=>/cup.*championship|championship.*cup/i.test(String(n?.headline||"")))&&seasonType===2)continue;
       // ESPN scoreboard includes preseason fixtures. Never count those toward competition.
       if(Date.parse(ev.date||comp.date||"")<REGULAR_SEASON_START)continue;
-      const seasonType=Number(ev.season?.type??data?.season?.type??0);
       if(seasonType&&seasonType!==2&&!(includePlayoffs&&seasonType===3))continue;
       const cs=comp.competitors||[];
       const home=cs.find(x=>x.homeAway==="home")||cs[0],away=cs.find(x=>x.homeAway==="away")||cs[1];
@@ -401,11 +404,11 @@
         id:String(ev.id||comp.id||Math.random()),
         date:new Date(ev.date||comp.date||Date.now()),
         home:hn,away:an,status,detail,timeTbd:comp.timeValid===false||/\bTBD\b/i.test(detail),
-        homeScore:Number(home?.score)||0,awayScore:Number(away?.score)||0,
+        homeScore:points(home),awayScore:points(away),
         homeQuarters:quarterValues(home),awayQuarters:quarterValues(away),
         best:completed||statusType.state==="in"?[[home,hn],[away,an]].flatMap(([c,team])=>(c?.leaders||[]).filter(l=>["points","rebounds","assists"].includes(l.name)&&Number(l.leaders?.[0]?.value)>0&&l.leaders[0].athlete?.displayName).map(l=>({stat:l.name,value:Number(l.leaders[0].value),id:String(l.leaders[0].athlete.id||""),name:l.leaders[0].athlete.displayName,team}))):[],
-        homeWinner:completed?(home?.winner===true||Number(home?.score)>Number(away?.score)):false,
-        awayWinner:completed?(away?.winner===true||Number(away?.score)>Number(home?.score)):false
+        homeWinner:completed?(home?.winner===true||points(home)>points(away)):false,
+        awayWinner:completed?(away?.winner===true||points(away)>points(home)):false
       });
     }
     return out;
@@ -414,7 +417,8 @@
   async function fetchScoreboards(){
     const now=new Date(),keys=[];
     for(let d=-4;d<=2;d++)keys.push(compactDate(addDays(now,d)));
-    const all=[];
+    // Games already known stay if a day cannot be loaded. Anything newer replaces them.
+    const all=cache.demo?[]:[...(cache.recent||[]),...(cache.games||[]),...(cache.tomorrow||[])].filter(g=>now-g.date<5.5*86400000),known=all.length;
     await runPool([...new Set(keys)],async key=>{
       try{
         const direct="https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates="+key;
@@ -422,6 +426,7 @@
         all.push(...parseScoreboard(data));
       }catch(e){}
     },7);
+    if(all.length>known)scoresAt=Date.now();
     const dedupe=[...new Map(all.map(g=>[g.id,g])).values()];
     const todayKey=sydneyKey(now);
     return {
@@ -432,10 +437,21 @@
   }
 
 
+  // When scores last arrived, so the page can say so if they stop.
+  let scoresAt=0;
+  const scoresLate=()=>scoresAt>0&&gamesOn()&&Date.now()-scoresAt>4*60*1000;
+  const SCORES_LATE="Scores are not loading right now · showing the last ones";
+  const unfinished=g=>g.status==="IN"||["SCHEDULED","DELAYED"].includes(g.status)&&g.date<=Date.now();
+  const gamesOn=()=>!isTestDraft()&&(cache.games||[]).some(unfinished);
+  // ESPN files a game under its date in the United States.
+  const espnDay=date=>new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(date).replace(/-/g,"");
+
   async function fetchTodayScoreboardLite(){
     const now=new Date();
-    const keys=[compactDate(addDays(now,-1)),compactDate(now),compactDate(addDays(now,1))];
-    const all=[];
+    // During games only the days still being played are asked for, usually one.
+    const keys=gamesOn()?cache.games.filter(unfinished).map(g=>espnDay(g.date)):[compactDate(addDays(now,-1)),compactDate(now),compactDate(addDays(now,1))];
+    // Start from the games already known, so a failed request never empties the page.
+    const all=cache.dayKey===sydneyKey(now)?[...(cache.games||[])]:[],known=all.length;
     await Promise.all([...new Set(keys)].map(async key=>{
       try{
         const direct="https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates="+key;
@@ -443,6 +459,7 @@
         all.push(...parseScoreboard(data));
       }catch(e){}
     }));
+    if(all.length>known)scoresAt=Date.now();
     const today=sydneyKey(now);
     return [...new Map(all.map(g=>[g.id,g])).values()]
       .filter(g=>sydneyKey(g.date)===today)
@@ -453,11 +470,19 @@
     return (games||[]).map(g=>[g.id,g.status,g.homeScore,g.awayScore,g.detail||""].join(":")).join("|");
   }
 
+  // A game can finish a few minutes before ESPN adds it to the standings. Until both
+  // teams show one more game played, keep asking instead of waiting for the next full update.
+  const settling=new Map(),playedBy=team=>(cache.records?.[team]?.w||0)+(cache.records?.[team]?.l||0);
+  function standingsBehind(){
+    for(const [team,s] of settling)if(playedBy(team)>s.played||Date.now()>s.until)settling.delete(team);
+    return settling.size>0;
+  }
+
   async function autoUpdateTick(){
     if(autoUpdateRunning||document.hidden)return;
     const active=document.querySelector(".screen.active")?.id;
-    if(active!=="competitionScreen"&&active!=="statsForNerdsScreen"&&active!=="ownerPortfolioScreen")return;
-    if(cache.dayKey!==sydneyKey()||Date.now()-cache.at>=CACHE_MS){await refreshCompetitionBoard(true);return;}
+    if(!["competitionScreen","statsForNerdsScreen","ownerPortfolioScreen","teamsHubScreen"].includes(active))return;
+    if(cache.dayKey!==sydneyKey()||Date.now()-cache.at>=CACHE_MS||standingsBehind()){await refreshCompetitionBoard(true);return;}
     if(isTestDraft())return;
     autoUpdateRunning=true;
     try{
@@ -466,7 +491,11 @@
       const beforeById=new Map(before.map(g=>[g.id,g]));
       const latest=await fetchTodayScoreboardLite();
       const changed=gameStateSignature(latest)!==gameStateSignature(before);
-      if(!changed)return;
+      if(!changed){
+        const status=$("competitionDataStatus");
+        if(status&&active==="competitionScreen"&&scoresLate())status.textContent=SCORES_LATE;
+        return;
+      }
 
       const finalTransition=latest.some(g=>{
         const old=beforeById.get(g.id);
@@ -474,17 +503,18 @@
       });
 
       cache.games=latest;
+      if(finalTransition)for(const g of latest)if(g.status==="FINAL"&&beforeById.get(g.id)?.status!=="FINAL")for(const team of [g.home,g.away])settling.set(team,{played:playedBy(team),until:Date.now()+20*60*1000});
       if(active==="competitionScreen"){
         renderGames(latest,cache.records||{});
         updateCompetitionTicker(competitionTickerRows,latest,cache.recent||[],false);
         const status=$("competitionDataStatus");
-        if(status&&!finalTransition)status.textContent="Auto-updated live scores · full refresh runs when a game goes final";
-      }
+        if(status&&!finalTransition)status.textContent="Live scores · updated "+timeSydney(new Date());
+      }else window.cvProfiles?.update();
 
       if(finalTransition){
         cache.at=0;
-        if(active==="competitionScreen")await refreshCompetitionBoard(true);
-        else await refreshStatsForNerds(true);
+        if(active==="statsForNerdsScreen")await refreshStatsForNerds(true);
+        else await refreshCompetitionBoard(true);
       }
     }catch(e){
       console.warn("Competition auto-update check failed",e);
@@ -496,7 +526,7 @@
   // Uses the results already loaded, so this costs no extra requests.
   function redrawForOwners(){
     const active=document.querySelector(".screen.active")?.id;
-    if(["competitionScreen","ownerPortfolioScreen"].includes(active))void refreshCompetitionBoard(false);
+    if(["competitionScreen","ownerPortfolioScreen","teamsHubScreen"].includes(active))void refreshCompetitionBoard(false);
     else if(active==="statsForNerdsScreen")void refreshStatsForNerds(false);
   }
   window.addEventListener("cv-league-loaded",redrawForOwners);
@@ -504,7 +534,8 @@
 
   function ensureAutoUpdate(){
     if(autoUpdateTimer)return;
-    autoUpdateTimer=setInterval(autoUpdateTick,AUTO_UPDATE_MS);
+    const wait=()=>{autoUpdateTimer=setTimeout(async()=>{await autoUpdateTick();wait()},gamesOn()?LIVE_UPDATE_MS:AUTO_UPDATE_MS)};
+    wait();
     document.addEventListener("visibilitychange",()=>{
       if(!document.hidden)autoUpdateTick();
     });
@@ -811,90 +842,10 @@
     return "--team1:"+c.primary+";--team2:"+c.secondary+";";
   }
 
-  let ownerPortfolioName="",ownerPortfolioLoadToken=0;
-  const ownerPortfolioSchedules=new Map();
-
   function ownerButton(name,label=name,extra=""){
     const safe=esc(name).replace(/'/g,"&#39;");
     return '<button type="button" class="owner-portfolio-open '+extra+'" onclick="openOwnerPortfolio(\''+safe+'\')" aria-label="Open '+esc(name)+' portfolio">'+esc(label)+'</button>';
   }
-  function syncOwnerProfileSelects(rows){
-    const options=(rows||[]).map(r=>'<option value="'+esc(r.name)+'">'+esc(r.name)+'</option>').join("");
-    document.querySelectorAll(".owner-profile-nav-select").forEach(select=>{
-      const onPortfolio=document.querySelector(".screen.active")?.id==="ownerPortfolioScreen";
-      const keep=onPortfolio&&ownerPortfolioName?ownerPortfolioName:"";
-      select.innerHTML='<option value="">OWNER PROFILE</option>'+options;
-      select.value=keep;
-      const label=select.closest(".owner-profile-nav")?.querySelector(".nav-select-label");
-      if(label)label.textContent=onPortfolio&&ownerPortfolioName?ownerPortfolioName.toUpperCase()+" PROFILE":"OWNER PROFILE";
-    });
-  }
-  function chooseOwnerProfile(select){
-    const name=select?.value;if(!name)return;
-    openOwnerPortfolio(name);
-  }
-  window.chooseOwnerProfile=chooseOwnerProfile;
-  function portfolioGameLine(g){
-    const ownAway=teamOwner(g.away)===ownerPortfolioName,ownTeam=ownAway?g.away:g.home,opponent=ownAway?g.home:g.away;
-    const when=g.status==="IN"?(g.detail||"LIVE"):g.status==="FINAL"?"FINAL":daySydney(g.date)+" · "+timeSydney(g.date);
-    const score=(g.status==="IN"||g.status==="FINAL")?(ownAway?g.awayScore+"–"+g.homeScore:g.homeScore+"–"+g.awayScore):"vs";
-    const badge=name=>'<div class="owner-game-team"><img src="'+teamLogo(name)+'" alt="'+esc(name)+'"><small>'+esc(teamOwner(name)||'Unassigned')+'</small></div>';
-    return '<article class="owner-game '+g.status.toLowerCase()+'" style="'+teamStyle(ownTeam)+'">'+badge(ownTeam)+'<div><small>'+esc(when)+'</small><strong>'+esc(shortTeam(ownTeam))+' <b>'+score+'</b> '+esc(shortTeam(opponent))+'</strong><span>'+esc(ownAway?"AWAY":"HOME")+'</span></div>'+badge(opponent)+'</article>';
-  }
-  function renderOwnerPortfolio(){
-    const row=(competitionTickerRows||[]).find(r=>r.name===ownerPortfolioName);
-    if(!row)return;
-    const hero=$("ownerPortfolioHero"),name=$("ownerPortfolioName"),status=$("ownerPortfolioStatus"),mark=$("ownerPortfolioMark");
-    syncOwnerProfileSelects(competitionTickerRows||[]);
-    if(name)name.textContent=row.name;if(status)status.textContent=row.teams.length+" teams · live competition portfolio";if(mark)mark.textContent=row.winPct.toFixed(1)+"%";
-    if(hero&&row.teams[0])hero.setAttribute("style",teamStyle(row.teams[0].name));
-    const form=ownerSeasonForm(row),hot=form.hottest;
-    const metrics=[
-      ["LIVE WINNING %",row.winPct.toFixed(1)+"%","Updates after every final"],
-      ["COMBINED RECORD",row.w+"–"+row.l,(row.w+row.l)+" owned results"],
-      ["PRESEASON PROJECTION",row.preseasonProjected.toFixed(1),"Original combined wins"],
-      ["LIVE PROJECTION",row.liveProjected.toFixed(1),"Updates after every final"],
-      ["TITLE MODEL",row.probability.toFixed(1)+"%","Advanced season forecast"],
-      ["TEAMS’ LAST 10",form.w+form.l?form.w+"–"+form.l:"—","Each team’s last 10, combined"],
-      ["SCORING MARGIN",form.margin===null?"—":(form.margin>0?"+":"")+form.margin.toFixed(1),"Points per game this season"],
-      ["HOTTEST TEAM",hot?shortTeam(hot.name)+" W"+hot.streak.n:"—",hot?"Longest active winning run":"No team is on a winning run"],
-      ["BANKED RECORD",(row.bankedW||0)+"–"+(row.bankedL||0),"Kept through trades"]
-    ];
-    const metricsEl=$("ownerPortfolioMetrics");if(metricsEl)metricsEl.innerHTML=metrics.map(x=>'<article><small>'+x[0]+'</small><strong>'+x[1]+'</strong><span>'+x[2]+'</span></article>').join("");
-    const teamsEl=$("ownerPortfolioTeams");if(teamsEl)teamsEl.innerHTML=row.teams.map(t=>{
-      const games=t.w+t.l,pct=games?t.w/games*100:0,owned=t.ownerW+t.ownerL;
-      return '<button type="button" class="owner-team-card" style="'+teamStyle(t.name)+'" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')"><img src="'+teamLogo(t.name)+'" alt=""><div><small>'+esc(shortTeam(t.name))+'</small><strong>'+t.w+"–"+t.l+'</strong><span>'+pct.toFixed(1)+'% NBA win rate</span></div><div class="owner-team-owned"><b>'+t.ownerW+"–"+t.ownerL+'</b><small>'+ (owned?"SINCE OWNED":"NO RESULTS YET")+'</small></div></button>';
-    }).join("");
-    const teamNames=new Set(row.teams.map(t=>t.name)),outBox=$("ownerPortfolioOutBox"),outEl=$("ownerPortfolioOut");
-    if(outBox)outBox.hidden=true;
-    if(outEl&&!isTestDraft())window.cvLeagueData?.fill(outEl,window.cvLeagueData.loadOut,()=>{const html=ownerPortfolioName===row.name?window.cvLeagueData.ownerOut([...teamNames]):"";if(html&&outBox)outBox.hidden=false;return html});
-    const recent=(cache.recent||[]).filter(g=>g.status==="FINAL"&&(teamNames.has(g.home)||teamNames.has(g.away))).sort((a,b)=>b.date-a.date).slice(0,8);
-    const results=$("ownerPortfolioResults");if(results)results.innerHTML=recent.length?recent.map(portfolioGameLine).join(""):'<div class="portfolio-empty">No completed games yet.</div>';
-    const schedule=$("ownerPortfolioSchedule"),saved=ownerPortfolioSchedules.get(row.name);
-    if(schedule)schedule.innerHTML=saved?saved.length?saved.map(portfolioGameLine).join(""):'<div class="portfolio-empty">No games found in the next seven Sydney days.</div>':'<div class="portfolio-empty">Loading the next seven days…</div>';
-  }
-  async function loadOwnerPortfolioSchedule(name,teams,token){
-    try{
-      const keys=Array.from({length:8},(_,i)=>shiftDateKey(sydneyKey(),i));
-      const results=await Promise.allSettled(keys.map(async key=>{
-        const compact=key.replace(/-/g,"");
-        return parseScoreboard(await fetchNbaJson("/api/nba/scoreboard?dates="+compact,"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates="+compact,8000),true);
-      }));
-      if(token!==ownerPortfolioLoadToken)return;
-      const teamSet=new Set(teams),games=[...new Map(results.flatMap(r=>r.status==="fulfilled"?r.value:[]).map(g=>[g.id,g])).values()]
-        .filter(g=>g.status!=="FINAL"&&(teamSet.has(g.home)||teamSet.has(g.away))).sort((a,b)=>a.date-b.date).slice(0,12);
-      ownerPortfolioSchedules.set(name,games);if(ownerPortfolioName===name)renderOwnerPortfolio();
-    }catch(_){if(token===ownerPortfolioLoadToken){ownerPortfolioSchedules.set(name,[]);renderOwnerPortfolio()}}
-  }
-  function openOwnerPortfolio(name){
-    document.body.classList.remove("teams-profile-view");
-    document.getElementById("revealScreen")?.classList.remove("team-preview-mode");
-    const row=(competitionTickerRows||[]).find(r=>r.name===name);if(!row)return;
-    ownerPortfolioName=name;showScreenLocal("ownerPortfolioScreen");renderOwnerPortfolio();window.scrollTo(0,0);
-    const token=++ownerPortfolioLoadToken;if(!ownerPortfolioSchedules.has(name))void loadOwnerPortfolioSchedule(name,row.teams.map(t=>t.name),token);
-    setTicker([{tag:"PORTFOLIO",text:name+"'s live records, form and upcoming games.",kind:"draft"}],name.toUpperCase());
-  }
-  window.openOwnerPortfolio=openOwnerPortfolio;
 
   function raceGap(leader,second){
     if(!second)return "";
@@ -906,7 +857,7 @@
     const el=$("competitionSpotlight");if(!el)return;
     if(!rows.length){el.innerHTML='<div class="comp-loading">NO COMPETITION DATA YET</div>';return}
     const leader=rows[0],second=rows[1];
-    const teamIcons=leader.teams.map(t=>'<button class="comp-spot-team" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')" title="'+esc(t.name)+'"><img src="'+teamLogo(t.name)+'" alt=""><span>#'+(t.rank||"—")+' · '+t.w+"-"+t.l+'</span></button>').join("");
+    const teamIcons=leader.teams.map(t=>'<button class="comp-spot-team" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')" title="'+esc(t.name)+'"><img src="'+teamLogo(t.name)+'" alt=""><span>'+t.w+"–"+t.l+'</span></button>').join("");
     const gap=raceGap(leader,second),raceCopy=gap&&gap[0].toUpperCase()+gap.slice(1);
     const leadColor=leader.teams?.[0]?.name?teamStyle(leader.teams[0].name):"";
     el.setAttribute("style",leadColor);
@@ -944,7 +895,6 @@
     const today=todaysOwnerResults(games||[]);
     renderSpotlight(rows);
     renderRace(rows);
-    syncOwnerProfileSelects(rows);
     el.innerHTML=rows.map((r,i)=>{
       const teams=r.teams.map(t=>'<button class="comp-team-chip" style="'+teamStyle(t.name)+'" onclick="previewTeamFromCompetition(\''+esc(t.name).replace(/'/g,"&#39;")+'\')"><img src="'+teamLogo(t.name)+'" alt=""><span>'+esc(shortTeam(t.name))+'</span><b><i>#'+(t.rank||"—")+' · </i>'+t.w+"-"+t.l+'</b></button>').join("");
       const d=today[r.name]||{w:0,l:0,games:0};
@@ -959,7 +909,6 @@
       '</article>';
     }).join("");
     const badge=$("competitionModeBadge");if(badge){badge.textContent=demo?"DEMO DATA":regularSeasonStarted()?"LIVE NBA DATA":"SEASON PROJECTIONS";badge.classList.toggle("demo",demo)}
-    if(ownerPortfolioName&&document.querySelector(".screen.active")?.id==="ownerPortfolioScreen")renderOwnerPortfolio();
   }
 
   const nbaDivisions={
@@ -1411,145 +1360,6 @@
   };
 
 
-  const teamDetailCache=new Map();
-  async function teamDetailFeed(key,kind){
-    const cacheKey=key+":"+kind,old=teamDetailCache.get(cacheKey);
-    if(old&&Date.now()-old.at<120000)return old.promise;
-    const direct=kind==="injuries"?"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries":
-      "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/"+encodeURIComponent(key)+"/"+kind+"?season="+SEASON_YEAR;
-    const promise=fetchNbaJson("/api/nba/team-detail?team="+encodeURIComponent(key)+"&kind="+kind,direct,8000);
-    teamDetailCache.set(cacheKey,{at:Date.now(),promise});
-    try{return await promise}catch(e){teamDetailCache.delete(cacheKey);throw e}
-  }
-
-
-  function seasonJourney(name,games){
-    const finals=games.filter(g=>g.status==="FINAL").sort((a,b)=>a.date-b.date);
-    if(!finals.length)return '<p class="team-chart-empty">The story starts at opening tip. Wins and projected pace will appear here after the first regular-season result.</p>';
-    const line=winLineFor(name),hasLine=line!==null;
-    let wins=0;const points=[{n:0,w:0}];finals.forEach((g,i)=>{if(g.home===name?g.homeWinner:g.awayWinner)wins++;points.push({n:i+1,w:wins})});
-    const maxX=Math.max(10,finals.length),maxY=Math.max(5,Math.ceil(Math.max(wins,hasLine?line/82*maxX:0)/5)*5);
-    const x=n=>48+n/maxX*440,y=w=>210-w/maxY*175;
-    const actual=points.map(p=>x(p.n)+","+y(p.w)).join(" ");
-    let svg='<svg viewBox="0 0 520 260" role="img" aria-label="'+esc(finals.length+' games, '+wins+' wins. '+(hasLine?'Compared with preseason projected pace.':''))+'">';
-    for(let i=0;i<=2;i++){const v=maxY*i/2;svg+='<line x1="48" y1="'+y(v)+'" x2="488" y2="'+y(v)+'" class="chart-grid"/><text x="38" y="'+(y(v)+4)+'" text-anchor="end">'+v+'</text>';}
-    svg+='<text x="48" y="240">0</text><text x="488" y="240" text-anchor="end">'+maxX+' games</text><text x="48" y="22">Cumulative wins</text>';
-    if(hasLine)svg+='<line x1="48" y1="210" x2="488" y2="'+y(line/82*maxX)+'" class="chart-pace"/>';
-    svg+='<polyline points="'+actual+'" class="chart-actual"/><circle cx="'+x(finals.length)+'" cy="'+y(wins)+'" r="4" class="chart-dot"/></svg>';
-    return '<p class="team-chart-summary">'+wins+' wins from '+finals.length+' games'+(hasLine?' · '+(wins-line/82*finals.length>=0?'+':'')+(wins-line/82*finals.length).toFixed(1)+' vs projected pace':'')+'</p><div class="team-chart-legend"><span>● Actual wins</span>'+(hasLine?'<span>┄ Preseason pace ('+line+' / 82)</span>':'')+'</div>'+svg;
-  }
-
-  function ownerContribution(name,records,sample=false){
-    const owner=teamOwner(name),player=state.players.find(p=>p.name===owner);
-    if(!player)return '<p class="team-chart-empty">This team is unassigned. Its contribution will appear once it has an owner.</p>';
-    // Only wins earned while this owner has held the team.
-    const summary=ownerSummaries(records).find(r=>r.name===owner);
-    const rows=(player.teams||[]).map(team=>({team,w:fullRecords(records)||records[team]?summary?.teams.find(t=>t.name===team)?.ownerW:NaN}));
-    if(rows.some(r=>!Number.isFinite(r.w)))return '<p class="team-chart-empty">Complete owner standings are not available yet. No contribution is estimated from missing records.</p>';
-    const total=rows.reduce((n,r)=>n+r.w,0),mine=rows.find(r=>r.team===name)?.w||0,max=Math.max(1,...rows.map(r=>r.w));
-    return '<p class="team-chart-summary">'+esc(owner)+' · '+(total?mine+' of '+total+' wins ('+Math.round(mine/total*100)+'%)':'No regular-season wins yet')+'</p><div class="team-owner-bars">'+rows.sort((a,b)=>b.w-a.w).map(r=>'<div class="team-owner-bar '+(r.team===name?'selected':'')+'" style="'+teamStyle(r.team)+'"><img src="'+teamLogo(r.team)+'" alt=""><span>'+esc(shortTeam(r.team))+'</span><div><i style="width:'+(r.w/max*100)+'%"></i></div><b>'+r.w+' W</b></div>').join("")+'</div>';
-  }
-
-  function playerChartRows(data,name){
-    const totals=new Map();
-    for(const summary of data){
-      const team=(summary?.boxscore?.players||[]).find(x=>teamNameFromEspn(x.team)===name);
-      const group=team?.statistics?.find(x=>x.labels?.includes("PTS"));
-      if(!group)continue;
-      for(const row of group.athletes||[]){
-        if(row.didNotPlay||!Array.isArray(row.stats))continue;
-        const number=k=>{const index=group.labels.indexOf(k);return index>=0?parseFloat(row.stats[index]):NaN};
-        if(!["PTS","REB","AST"].every(k=>Number.isFinite(number(k))))continue;
-        const id=String(row.athlete?.id||row.athlete?.displayName||"");
-        if(!id)continue;
-        const p=totals.get(id)||{name:row.athlete?.displayName||"Player",photo:row.athlete?.headshot?.href||"",pts:0,reb:0,ast:0,gp:0};
-        p.pts+=number("PTS");p.reb+=number("REB");p.ast+=number("AST");p.gp++;totals.set(id,p);
-      }
-    }
-    return [...totals.values()].map(p=>({...p,pts:p.pts/p.gp,reb:p.reb/p.gp,ast:p.ast/p.gp}));
-  }
-
-  function playerLeaderBars(rows,metric){
-    const leaders=[...rows].sort((a,b)=>b[metric]-a[metric]).slice(0,5),max=Math.max(1,...leaders.map(p=>p[metric]));
-    if(!leaders.length)return '<p class="team-chart-empty">Player leaders will appear when complete regular-season box scores are available.</p>';
-    return leaders.map(p=>'<div class="team-player-bar">'+(/^https:\/\//i.test(p.photo)?'<img src="'+esc(p.photo)+'" alt="" onerror="this.remove()">':'<span class="team-player-initial">'+esc(p.name.charAt(0))+'</span>')+'<div><strong>'+esc(p.name)+'</strong><small>'+p.gp+' appearance'+(p.gp===1?'':'s')+' in this window</small><div class="team-player-track"><i style="width:'+(p[metric]/max*100)+'%"></i></div></div><b>'+p[metric].toFixed(1)+'</b></div>').join("");
-  }
-
-  async function mountTeamCharts(name,detail,games,roster,scheduleOk){
-    const host=detail.querySelector(".team-charts");if(!host)return;
-    let sample=false,metric="pts",livePlayers=[],liveRecords=null,playerNote="Loading recent box scores…";
-    const finals=games.filter(g=>g.status==="FINAL").sort((a,b)=>b.date-a.date).slice(0,5);
-    const active=()=>detail.isConnected&&!detail.hidden&&detail.dataset.team===name&&detail.querySelector(".team-charts")===host;
-    function render(){
-      if(!active())return;
-      let chartGames=games,players=livePlayers,records=liveRecords;
-      if(sample){
-        chartGames=Array.from({length:24},(_,i)=>({status:"FINAL",date:new Date(2026,10,i+1),home:name,homeWinner:i%3!==0,awayWinner:i%3===0}));
-        players=(roster.length?roster.slice(0,5):[{name:"Sample player A"},{name:"Sample player B"},{name:"Sample player C"}]).map((p,i)=>({name:p.name,photo:p.headshot||"",gp:5,pts:27-i*3.6,reb:9-i*.9,ast:7-i*.8}));
-        records=Object.fromEntries(TEAM_DATA.map((t,i)=>[t[0],{w:10+i%9}]));
-      }
-      host.innerHTML='<div class="team-charts-top"><div><span class="team-section-label">THE NUMBERS BEHIND THE TEAM</span><h3>A closer look</h3><p>'+(sample?'SAMPLE CHARTS · Fictional results and statistics.':'2026–27 regular season · ESPN results and box scores.')+'</p></div></div>'+
-        '<div class="team-charts-grid"><section class="team-journey"><h4>Season journey</h4>'+(sample||scheduleOk?seasonJourney(name,chartGames):'<p class="team-chart-empty">Schedule unavailable. Try reopening this team later.</p>')+'</section>'+
-        '<section class="team-player-leaders"><h4>Who’s delivering?</h4><p class="team-chart-caption">'+(sample?'Sample per-game averages':esc(playerNote))+'</p><div class="team-metric-tabs" role="group" aria-label="Player statistic">'+[["pts","Points"],["reb","Rebounds"],["ast","Assists"]].map(([key,label])=>'<button type="button" data-metric="'+key+'" aria-pressed="'+(metric===key)+'">'+label+'</button>').join("")+'</div><div class="team-player-bars">'+playerLeaderBars(players,metric)+'</div></section>'+
-        '<section class="team-contribution"><h4>Your owner’s wins</h4>'+(records?ownerContribution(name,records,sample):'<p class="team-chart-empty">Loading owner standings…</p>')+'</section></div>';
-      host.querySelectorAll("[data-metric]").forEach(b=>b.addEventListener("click",()=>{metric=b.dataset.metric;render()}));
-    }
-    render();
-    const standings=async()=>{if(!regularSeasonStarted())return Object.fromEntries(TEAM_DATA.map(t=>[t[0],{w:0,l:0}]));if(cache.records)return cache.records;const data=await fetchNbaJson("/api/nba/standings?season="+SEASON_YEAR,"https://site.api.espn.com/apis/v2/sports/basketball/nba/standings?season="+SEASON_YEAR,8000);return parseStandings(data)};
-    void standings().then(records=>{liveRecords=records;render()}).catch(()=>{liveRecords={};render()});
-    if(!finals.length){playerNote="Per-game averages · last five team games · no results yet";render();return}
-    const results=await Promise.allSettled(finals.map(g=>fetchNbaJson("/api/nba/summary?event="+encodeURIComponent(g.id),"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event="+encodeURIComponent(g.id),8000)));
-    const data=results.filter(r=>r.status==="fulfilled").map(r=>r.value).filter(summary=>(summary?.boxscore?.players||[]).some(t=>teamNameFromEspn(t.team)===name&&t.statistics?.some(group=>group.labels?.includes("PTS")&&group.athletes?.length)));
-    livePlayers=playerChartRows(data,name);
-    playerNote="Per-game averages · last "+finals.length+" team games"+(data.length<finals.length?" · partial coverage ("+data.length+" box scores)":"")+" · ESPN";
-    render();
-  }
-
-  async function renderTeamDetail(name,detail){
-    const team=teamMeta(name);if(!team)return;
-    const key=typeof espnTeamKey==="function"?espnTeamKey(team[1]):String(team[1]).toLowerCase();
-    const results=await Promise.allSettled(["roster","injuries","schedule"].map(kind=>teamDetailFeed(key,kind)));
-    if(!detail.isConnected||detail.dataset.team!==name||detail.hidden)return;
-    const target=detail.querySelector(".team-detail-content");if(!target)return;
-    const [rosterResult,injuryResult,scheduleResult]=results;
-    const rosterData=rosterResult.status==="fulfilled"?rosterResult.value:null;
-    const athletes=[];
-    const walk=items=>{for(const p of items||[]){if(p.items)walk(p.items);else if(p.displayName)athletes.push(p)}};
-    walk(rosterData?.athletes);
-    const roster=athletes.map(p=>({id:p.id,name:p.displayName,position:p.position?.abbreviation||"—",jersey:p.jersey||"—",headshot:p.headshot?.href||""}));
-    const cached=state.liveRosters?.[name]||[];
-    const shown=roster.length?roster:cached;
-    const photo=p=>{const raw=p.headshot||(p.id?'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png':'');return /^https:\/\//i.test(raw)?raw:"";};
-    const initials=p=>String(p.name||"?").split(/\s+/).map(x=>x[0]).slice(0,2).join("");
-    const portraits=shown.slice(0,5).map(p=>'<div class="team-hero-player"><span>'+esc(initials(p))+'</span>'+(photo(p)?'<img src="'+esc(photo(p))+'" alt="'+esc(p.name)+'" onerror="this.remove()">':'')+'<small>'+esc(p.name)+'</small></div>').join("");
-    const hero=detail.querySelector(".team-hero-lineup");if(hero)hero.innerHTML=portraits;
-    let html='<section class="team-roster-section" id="team-squad"><span class="team-section-label">THE PEOPLE IN THE JERSEY</span><h3>Meet the squad</h3><p class="team-detail-source">'+(roster.length?'ESPN · current roster':cached.length?'Cached roster · '+esc(state.liveSyncAt?daySydney(new Date(state.liveSyncAt)):'last sync unknown'):'Roster unavailable · try again later')+'</p>';
-    if(shown.length)html+='<div class="team-roster-grid">'+shown.map(p=>'<article class="team-player-card"><div class="team-player-photo"><span>'+esc(initials(p))+'</span>'+(photo(p)?'<img src="'+esc(photo(p))+'" alt="'+esc(p.name)+'" loading="lazy" onerror="this.remove()">':'')+'</div><div><strong>'+esc(p.name)+'</strong><small>'+esc(p.position||"—")+' · #'+esc(p.jersey||"—")+'</small></div></article>').join("")+'</div>';
-    html+='</section><section class="team-health-section" id="team-availability"><span class="team-section-label">WHO’S AVAILABLE?</span><h3>The injury room</h3>';
-    if(injuryResult.status==="fulfilled"){
-      const entry=(injuryResult.value.injuries||[]).find(t=>teamNameFromEspn(t)===name);
-      const injuries=entry?.injuries||[];
-      html+='<p class="team-detail-source">ESPN · latest available report</p>';
-      html+=injuries.length?injuries.map(x=>'<article class="team-injury"><strong>'+esc(x.athlete?.displayName||"Player")+' · '+esc(x.status||"Status pending")+'</strong><p>'+esc(x.shortComment||x.longComment||"No additional detail.")+'</p>'+(x.date?'<small>Reported '+esc(daySydney(new Date(x.date)))+'</small>':'')+'</article>').join(''):'<p>No injuries listed by ESPN. Availability can change before tip-off.</p>';
-    }else html+='<p>Injury report unavailable · try again later.</p>';
-    html+='</section>';
-    if(scheduleResult.status==="fulfilled"){
-      const games=parseScoreboard(scheduleResult.value).filter(g=>g.home===name||g.away===name);
-      const recent=games.filter(g=>g.status==="FINAL").sort((a,b)=>b.date-a.date).slice(0,5);
-      const upcoming=games.filter(g=>g.status!=="FINAL"&&g.date>=new Date(Date.now()-6*3600000)).sort((a,b)=>a.date-b.date).slice(0,5);
-      const won=g=>g.home===name?g.homeWinner:g.awayWinner;
-      const wins=recent.filter(won).length;
-      html+='<section class="team-form-section" id="team-form"><span class="team-section-label">THE LAST FIVE</span><h3>How they’re travelling</h3><p class="team-detail-source">'+(recent.length?'Last '+recent.length+' regular-season games · '+wins+'W–'+(recent.length-wins)+'L':'No completed regular-season games yet.')+'</p>';
-      html+=recent.length?'<div class="team-form-strip">'+recent.map(g=>'<span class="'+(won(g)?'is-win':'is-loss')+'">'+(won(g)?'W':'L')+'</span>').join("")+'</div><div class="team-fixtures">'+recent.map(g=>{const opponent=g.home===name?g.away:g.home;return '<article style="'+teamStyle(opponent)+'"><img src="'+teamLogo(opponent)+'" alt=""><div><strong>'+esc(shortTeam(opponent))+'</strong><small>'+esc(daySydney(g.date))+'</small></div><b>'+(won(g)?'W ':'L ')+(g.home===name?g.homeScore+'–'+g.awayScore:g.awayScore+'–'+g.homeScore)+'</b>'+gameHighlightsLink(g)+'</article>';}).join("")+'</div>':'';
-      html+='</section><section class="team-next-section" id="team-fixtures"><span class="team-section-label">MARK YOUR CALENDAR</span><h3>Up next</h3>';
-      html+=upcoming.length?'<div class="team-fixtures">'+upcoming.map(g=>{const opponent=g.home===name?g.away:g.home;return '<article><img src="'+teamLogo(opponent)+'" alt=""><div><strong>'+(g.home===name?'vs ':'@ ')+esc(shortTeam(opponent))+'</strong><small>'+esc(daySydney(g.date))+' · Sydney</small></div><b>'+esc(g.status==="IN"?'LIVE':timeSydney(g.date))+'</b></article>';}).join("")+'</div>':'<p>No upcoming regular-season games listed.</p>';
-      html+='</section>';
-    }else html+='<section class="team-form-section" id="team-form"><h3>Recent form</h3><p>Results unavailable · try again later.</p></section><section class="team-next-section" id="team-fixtures"><h3>Up next</h3><p>Schedule unavailable · try again later.</p></section>';
-    target.innerHTML='<section class="team-charts" id="team-statistics" aria-label="Team statistics"></section>'+html;
-    const chartGames=scheduleResult.status==="fulfilled"?parseScoreboard(scheduleResult.value).filter(g=>g.home===name||g.away===name):[];
-    void mountTeamCharts(name,detail,chartGames,shown,scheduleResult.status==="fulfilled");
-  }
-
   // Start-up asks for the same data twice; share the request already on its way.
   let loadingData=null;
   function getCompetitionData(force=false){
@@ -1604,6 +1414,7 @@
   }
   function updateCompetitionTicker(rows,games,recent,demo=false){
     competitionTickerRows=rows;
+    window.cvProfiles?.update();
     window.cvDailyBrief?.render({rows,games,recent,tomorrow:cache.tomorrow,records:cache.records,demo});
     window.cvToday?.render({rows,games,recent,tomorrow:cache.tomorrow||[],chance:gameWinChance,demo});
     window.cvCompetitionTicker=competitionTickerItems(rows,games,recent,demo);
@@ -1645,7 +1456,8 @@
       if(stamp)stamp.textContent=(data.demo?"DEMO · ":regularSeasonStarted()?"UPDATED ":"PRESEASON PROJECTION · ")+new Intl.DateTimeFormat("en-AU",{timeZone:TZ,day:"numeric",month:"short",hour:"numeric",minute:"2-digit"}).format(new Date());
       if(status&&!data.demo&&!recordsUsable(data.records))status.textContent="NBA records are not loading right now, so wins show as 0–0. Nothing has been lost · trying again shortly";
       else if(status&&!data.demo&&regularSeasonStarted()&&Date.now()-recordsAt>30*60*1000)status.textContent="NBA records are not loading right now · showing the last results saved "+daySydney(new Date(recordsAt))+", "+timeSydney(new Date(recordsAt));
-      else if(status)status.textContent=data.demo?"Test draft · seeded competition results for troubleshooting":regularSeasonStarted()?"Live results · checks every 2 minutes":"2026–27 SEASON PROJECTIONS · reset at opening tip, then live records take over";
+      else if(status&&!data.demo&&scoresLate())status.textContent=SCORES_LATE;
+      else if(status)status.textContent=data.demo?"Test draft · seeded competition results for troubleshooting":regularSeasonStarted()?"Live results · updates by itself":"2026–27 SEASON PROJECTIONS · reset at opening tip, then live records take over";
     }catch(e){
       console.warn("Competition refresh failed",e);
       if(status)status.textContent="Live competition data unavailable · try Refresh";
@@ -1693,10 +1505,7 @@
       setTicker(window.cvCompetitionTicker?.length?window.cvCompetitionTicker:[{tag:"COMPETITION",text:"Daily rivalry board",kind:"draft"}],"COMP BOARD");
       return;
     }
-    if(id==="ownerPortfolioScreen"){
-      setTicker([{tag:"PORTFOLIO",text:(ownerPortfolioName||"Owner")+" · live records, form and schedule.",kind:"draft"}],"PORTFOLIO");
-      return;
-    }
+    if(id==="ownerPortfolioScreen"||id==="teamsHubScreen")return; // profiles.js names the owner or team
     if(id==="tradeScreen"){
       setTicker([{tag:"TRADE DESK",text:"Propose a one-for-one team swap. Historical wins stay with the owner who earned them.",kind:"draft"}],"TRADE DESK");
       return;
@@ -1749,7 +1558,10 @@
 
   window.cvCompetition={
     demoCompetitionData,
-    renderTeamDetail,
+    rows:()=>competitionTickerRows,
+    isDemo:isTestDraft,
+    fetchNbaJson,
+    parseScoreboard,
     gameWinChance,
     loadGameSummary,
     chooseSlate,
@@ -1764,6 +1576,7 @@
     seasonResults,
     nextGames,
     recentGames:()=>cache.recent||[],
+    todayGames:()=>cache.games||[],
     competitionTidbits,
     records:()=>JSON.parse(JSON.stringify(cache.records||{})),
     executeTrade,

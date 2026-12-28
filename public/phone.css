@@ -126,4 +126,14 @@
 
   body[data-screen] #competitionScreen .nba-ladder-table :is(th,td){padding:5px 6px}
   body[data-screen] #competitionScreen .nba-ladder-caption span{font-size:11px}
+
+  /* Draft Board: all six owners in view, and no draft-night buttons. */
+  body[data-screen="draftBoardScreen"] #draftBoardScreen .board-actions{display:none!important}
+  body[data-screen] #draftBoardScreen .board-player-summary{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:0 16px!important;overflow:visible!important}
+  body[data-screen] #draftBoardScreen .board-player-card{width:auto!important;min-width:0!important;max-width:none!important}
+  body[data-screen] #draftBoardScreen :is(.kicker,.pulse-tile label,.pulse-tile small,.pulse-tile strong.small){font-size:12px!important;letter-spacing:.02em!important;line-height:1.4!important}
+
+  /* Trade */
+  body[data-screen] #tradeScreen .comp-section-kicker{font-size:12px!important}
+  body[data-screen] #tradeScreen .trade-withdraw{min-height:44px;padding:0 4px;font-size:15px}
 }

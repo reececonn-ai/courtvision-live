@@ -326,3 +326,16 @@ body.nbl-modal-open{overflow:hidden}
   .nbl-single-leader-panel>div{grid-template-columns:1fr}
   .nbl-single-leader-panel .nbl-leader-row:nth-child(odd){border-right:0}
 }
+
+/* Phones: nothing smaller than 12px, and everything tappable is easy to hit. */
+@media(max-width:820px){
+  .nbl-section-head{align-items:start}
+  .nbl-section-head small,.nbl-section-head span{font-size:12px;letter-spacing:.04em}
+  .nbl-jump a{min-height:44px;font-size:12px;letter-spacing:.04em}
+  .nbl-leader-more{min-height:44px;font-size:12px;letter-spacing:.04em}
+  .nbl-player-search{padding:0 10px}
+  .nbl-player-search span{font-size:12px;letter-spacing:.04em}
+  .nbl-player-search input{min-height:44px;font-size:16px}
+  .nbl-ladder .nbl-form i{width:16px;height:16px;font-size:11px}
+  .nbl-source{font-size:12px}
+}
