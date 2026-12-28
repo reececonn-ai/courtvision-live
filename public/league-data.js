@@ -11,7 +11,7 @@
 
   // ESPN sometimes refuses the server but lets any phone ask, so ask from here when that happens.
   const get=url=>fetch(url,{signal:AbortSignal.timeout(9000)}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()});
-  const direct=ask=>import("/nba-feeds.js?v=1").then(feeds=>ask(feeds,get));
+  const direct=ask=>import("/nba-feeds.js?v=2").then(feeds=>ask(feeds,get));
 
   function load(path,ttl,fallback){
     const old=kept.get(path);if(old&&Date.now()<old.until)return old.promise;

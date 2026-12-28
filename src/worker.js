@@ -1,6 +1,6 @@
 import {
-  ESPN_NEWS_URL, HIGHLIGHTS_URL, PLAYERS_OUT_FILTER, PLAYERS_OUT_URL,
-  askChances, askLeaders, askLeague, espnNews, mergeHighlights, parseHighlights, playersOut, rssNews
+  ESPN_NEWS_URL, PLAYERS_OUT_FILTER, PLAYERS_OUT_URL,
+  askChances, askHighlights, askLeaders, askLeague, espnNews, playersOut, rssNews
 } from "../public/nba-feeds.js";
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
@@ -698,7 +698,7 @@ export default {
       return sharedFeed(url, 600, ctx, async () => {
         const cache = caches.default, archive = new Request(url.origin + "/api/nba/highlights?archive=1", { method: "GET" });
         const older = await cache.match(archive).then(r => r?.json()).catch(() => null);
-        const videos = mergeHighlights(older, parseHighlights(await fetchFeed(HIGHLIGHTS_URL, {}, "xml")));
+        const videos = await askHighlights(older, fetchFeed);
         const saved = json(videos);
         saved.headers.set("cache-control", "public, max-age=691200");
         ctx.waitUntil(cache.put(archive, saved));
