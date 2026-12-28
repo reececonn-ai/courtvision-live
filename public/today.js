@@ -76,7 +76,7 @@
     if(!day.games.length)return "";
     const waiting=day.games.some(g=>g.status==="SCHEDULED"),Day=day.word==="today"?"Today’s":"Tomorrow’s";
     if(day.games.some(g=>g.status==="IN"))return "Gold numbers are games on now, and how many points that team is up or down.";
-    return waiting?Day+" games are under each name, with the chance of winning.":Day+" results are under each name.";
+    return (waiting?Day+" games are under each name, with the chance of winning.":Day+" results are under each name.")+" The coloured bar is their wins, team by team.";
   }
 
   /* ---------- League leaders ---------- */
@@ -93,18 +93,20 @@
   const face=p=>/^\d+$/.test(p.id||"")?'<img class="cv-face" src="https://a.espncdn.com/combiner/i?img=/i/headshots/nba/players/full/'+p.id+'.png&amp;w=130&amp;h=95" alt="" width="65" height="48" loading="lazy" onerror="this.style.visibility=\'hidden\'">':"";
   const whose=team=>{const o=ownerOf(team);return esc(nick(team))+(o?' · <b>'+esc(o)+'</b>':"")};
 
+  const edge=team=>window.cvTeamColours?' style="--tc:'+window.cvTeamColours.mark(team)+'"':"";
+
   function leadersMarkup(){
     const best=bestOfDay();
     if(!leaders&&!best)return "";
     let html='<div class="comp-section-head"><div><span class="comp-section-kicker">AROUND THE NBA</span><strong>LEAGUE LEADERS</strong></div></div>';
-    if(best)html+='<h4>Best '+esc(best.word)+'</h4><div class="cv-best">'+best.top.map(b=>'<div><b>'+b.value+'</b><small>'+b.label.toLowerCase()+'</small><strong>'+esc(b.name)+'</strong><span>'+whose(b.team)+'</span></div>').join("")+'</div>';
+    if(best)html+='<h4>Best '+esc(best.word)+'</h4><div class="cv-best">'+best.top.map(b=>'<div'+edge(b.team)+'><b>'+b.value+'</b><small>'+b.label.toLowerCase()+'</small><strong>'+esc(b.name)+'</strong><span>'+whose(b.team)+'</span></div>').join("")+'</div>';
     if(leaders){
       const tally={};for(const [stat] of STATS){const o=ownerOf(leaders[stat]?.[0]?.team);if(o)tally[o]=(tally[o]||0)+1}
       const most=Object.entries(tally).sort((a,b)=>b[1]-a[1]),clear=most[0]?.[1]>1&&most[0][1]>(most[1]?.[1]||0);
       html+='<h4>This season, per game</h4>'+(clear?'<p class="cv-say">'+esc(most[0][0])+' has '+most[0][1]+' of the 6 leaders.</p>':"")+
         '<div class="cv-leader-grid">'+STATS.filter(([stat])=>leaders[stat]?.length).map(([stat,label])=>{
           const p=leaders[stat][0],open=openStat===stat;
-          return '<button type="button" class="cv-leader" data-stat="'+stat+'" aria-expanded="'+open+'"><span class="cv-leader-top">'+face(p)+'<span><b>'+p.value.toFixed(1)+'</b><small>'+label+'</small></span></span><strong>'+esc(p.name)+'</strong><span class="cv-whose">'+whose(p.team)+'</span></button>'+
+          return '<button type="button" class="cv-leader"'+edge(p.team)+' data-stat="'+stat+'" aria-expanded="'+open+'"><span class="cv-leader-top">'+face(p)+'<span><b>'+p.value.toFixed(1)+'</b><small>'+label+'</small></span></span><strong>'+esc(p.name)+'</strong><span class="cv-whose">'+whose(p.team)+'</span></button>'+
             (open?'<ol class="cv-leader-list" aria-label="Top five, '+label.toLowerCase()+' a game">'+leaders[stat].map(x=>'<li><span><strong>'+esc(x.name)+'</strong><small>'+whose(x.team)+'</small></span><b>'+x.value.toFixed(1)+'</b></li>').join("")+'</ol>':"");
         }).join("")+'</div><p class="cv-note">Tap one for the top five.</p>';
     }

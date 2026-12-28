@@ -106,9 +106,9 @@ body[data-screen] :is(.owner-portfolio-shell,.teams-hub-shell){box-sizing:border
 .pf-pace path{fill:none}
 .pf-pace .grid{stroke:#1c344b}
 .pf-pace .tip{stroke:#f2bb63;stroke-width:1.5;stroke-dasharray:6 4}
-.pf-pace polyline{fill:none;stroke:#338ced;stroke-width:2.5;stroke-linejoin:round}
-.pf-pace circle{fill:#338ced;stroke:#0b1a2a;stroke-width:2}
-.pf-key{display:inline-block;width:18px;height:3px;margin:0 5px 3px 0;border-radius:2px;background:#338ced}
+.pf-pace polyline{fill:none;stroke:var(--tc,#338ced);stroke-width:2.5;stroke-linejoin:round}
+.pf-pace circle{fill:var(--tc,#338ced);stroke:#0b1a2a;stroke-width:2}
+.pf-key{display:inline-block;width:18px;height:3px;margin:0 5px 3px 0;border-radius:2px;background:var(--tc,#338ced)}
 .pf-key.tip{margin-left:12px;background:repeating-linear-gradient(90deg,#f2bb63 0 5px,transparent 5px 8px)}
 
 #teamsHubDetail .cv-rank-table :is(th,td,small){font-size:14px!important}
@@ -142,3 +142,22 @@ body[data-screen] :is(.owner-portfolio-shell,.teams-hub-shell){box-sizing:border
   .pf-team-head~.pf-tiles{grid-template-columns:repeat(6,minmax(0,1fr))}
 }
 @media(hover:hover){button.pf-row:hover strong,.pf-news a:hover strong{text-decoration:underline}.pf-chips button:hover,.pf-more:hover,.pf-back:hover{border-color:#7cc4ff}}
+
+/* Team colours. Each one only marks its own team, and never sits behind words
+   unless it has been darkened first (the top of a team's page). */
+.pf-row[style]{position:relative;padding-left:12px}
+.pf-row[style]::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:4px;border-radius:2px;background:var(--tc)}
+.pf-row-head{padding-left:12px}
+.pf-strip{height:6px;margin:6px 0 12px}
+.pf-team-head[style]{position:relative;margin-top:14px;padding:18px 14px 16px;overflow:hidden;border-radius:12px;background:linear-gradient(100deg,var(--deep),#0b1a2a 88%)}
+.pf-team-head[style]::before{content:"";position:absolute;inset:0 0 auto;height:5px;background:linear-gradient(90deg,var(--tc) 0 62%,var(--tc2) 62%)}
+.pf-team-head[style] span{color:#cfe4f6}
+.pf-team-head[style]+.pf-lead{padding-top:12px!important}
+.pf-row{gap:4px}
+.pf-row[style]>span:first-child{gap:8px}
+@media(max-width:380px){
+  .pf-row{grid-template-columns:minmax(0,1fr) 50px 44px 34px}
+  .pf-row i{width:16px}
+  .pf-row img{width:26px;height:26px}
+  .pf-row strong{font-size:14px}
+}

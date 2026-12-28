@@ -46,14 +46,14 @@ test('every owner gets the same line of games, in the order they are played', ()
   ], tomorrow: [] });
   assert.deepEqual(plain(ownerGames(rows[0])).map(x => [x.team, x.state, x.chance]), [['Boston Celtics', 'lost', null], ['Utah Jazz', 'next', 36]]);
   assert.deepEqual(plain(ownerGames(rows[1])).map(x => [x.team, x.state, x.chance]), [['Miami Heat', 'won', null], ['Chicago Bulls', 'next', 64]]);
-  assert.equal(legend(), 'Today’s games are under each name, with the chance of winning.');
+  assert.equal(legend(), 'Today’s games are under each name, with the chance of winning. The coloured bar is their wins, team by team.');
 });
 
 test('a game between two of the same owner’s teams shows both of them', () => {
   use({ rows, games: [final('1', 'Utah Jazz', 'Boston Celtics', 101, 99)], tomorrow: [] });
   assert.deepEqual(plain(ownerGames(rows[0])).map(x => x.state), ['won', 'lost']);
   assert.match(ownerLine(rows[1]), /No games today/);
-  assert.equal(legend(), 'Today’s results are under each name.');
+  assert.equal(legend(), 'Today’s results are under each name. The coloured bar is their wins, team by team.');
 });
 
 test('a day without games shows tomorrow instead, and postponed games are left out', () => {

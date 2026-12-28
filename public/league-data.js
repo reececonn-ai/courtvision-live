@@ -60,7 +60,7 @@
     const link=(kind,label)=>{
       const v=videos.find(v=>v.kind===kind&&now-Date.parse(v.published)<2*DAY),url=watchUrl(v);if(!url)return "";
       const when=new Date(v.published).toLocaleDateString("en-AU",{timeZone:"Australia/Sydney",weekday:"short",day:"numeric",month:"short"});
-      return '<a href="'+url+'" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">▶</span><b>'+label+'</b><small>'+esc(when)+'</small></a>';
+      return '<a href="'+url+'" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">►</span><b>'+label+'</b><small>'+esc(when)+'</small></a>';
     };
     return link("recap","Nightly recap")+link("top10","Top 10 plays");
   }

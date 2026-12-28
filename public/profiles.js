@@ -76,7 +76,7 @@
     if(g.status==="FINAL"){
       const won=g[home?"homeWinner":"awayWinner"],video=feeds()?.videoFor(g);
       return '<li class="pf-game">'+names+'<small>'+[who,day?esc(dayName(dayKey(g.date))):""].filter(Boolean).join(" · ")+'</small></span>'+
-        (video?'<a class="pf-watch" href="'+video+'" target="_blank" rel="noopener noreferrer" aria-label="Watch highlights, '+esc(g.away)+' at '+esc(g.home)+'">▶</a>':'<span></span>')+
+        (video?'<a class="pf-watch" href="'+video+'" target="_blank" rel="noopener noreferrer" aria-label="Watch highlights, '+esc(g.away)+' at '+esc(g.home)+'">►</a>':'<span></span>')+
         '<em class="'+(won?"positive":"negative")+'">'+(won?"W":"L")+" "+mine+"–"+theirs+'</em></li>';
     }
     const live=g.status==="IN",odds=live?null:api().gameWinChance?.(g),chance=odds?odds[home?"home":"away"]:null;
@@ -85,6 +85,8 @@
       '<em>'+(live?mine+"–"+theirs:chance===null?"":chance+"%")+'</em></li>';
   }
 
+  const colours=()=>window.cvTeamColours,edge=name=>colours()?' style="--tc:'+colours().mark(name)+'"':"";
+
   /* ---------- Owner page ---------- */
   let owner="",wholeWeek=false;
 
@@ -92,11 +94,11 @@
     const i=rows.findIndex(r=>r.name===name),row=rows[i];if(!row)return "";
     const teams=[...row.teams].sort((a,b)=>rate(b)-rate(a)||b.w-a.w||a.name.localeCompare(b.name)),own=new Set(teams.map(t=>t.name)),ten=lastTen(teams);
     const chips='<div class="pf-chips" role="group" aria-label="Choose an owner">'+rows.map((r,n)=>'<button type="button" data-owner="'+esc(r.name)+'" aria-pressed="'+(r.name===name)+'"><i>'+(n+1)+'</i>'+esc(r.name)+'</button>').join("")+'</div>';
-    const head='<header class="pf-head"><div><span>'+place(i+1)+' of '+rows.length+'</span><h2>'+esc(row.name)+'</h2></div><b>'+row.winPct.toFixed(1)+'<small>%</small></b></header><p class="pf-lead">'+esc(gapLine(rows,i))+'</p>'+
+    const head='<header class="pf-head"><div><span>'+place(i+1)+' of '+rows.length+'</span><h2>'+esc(row.name)+'</h2></div><b>'+row.winPct.toFixed(1)+'<small>%</small></b></header>'+(colours()?.bar(teams.map(t=>[t.name,1]),"pf-strip")||"")+'<p class="pf-lead">'+esc(gapLine(rows,i))+'</p>'+
       tiles([["Record",score(row),row.bankedW+row.bankedL?score({w:row.bankedW,l:row.bankedL})+" from traded teams":teams.length+" teams"],["Title chance",chanceText(row.probability),"to finish first"],["Heading for",row.liveProjected.toFixed(0)+" wins",row.preseasonProjected.toFixed(0)+" tipped in October"],["Last 10",ten?score(ten):"—","each team’s last 10"]]);
     const five='<div class="pf-table" role="table" aria-label="'+esc(row.name)+'’s teams"><div class="pf-row pf-row-head" role="row"><span role="columnheader">Team</span><span role="columnheader">Record</span><span role="columnheader">Last 10</span><span role="columnheader">Run</span></div>'+teams.map(t=>{
       const since=t.acquiredAtW+t.acquiredAtL>0;
-      return '<button type="button" class="pf-row" role="row" data-team="'+esc(t.name)+'"><span role="cell">'+logo(t.name)+'<span><strong>'+esc(nick(t.name))+'</strong><small>'+(since?t.ownerW+"–"+t.ownerL+" since the trade":"won "+(rate(t)*100).toFixed(0)+"%")+'</small></span></span><b role="cell">'+score(t)+'</b><span role="cell">'+(t.last10?score(t.last10):"—")+'</span><span role="cell">'+run(t)+'</span></button>';
+      return '<button type="button" class="pf-row"'+edge(t.name)+' role="row" data-team="'+esc(t.name)+'"><span role="cell">'+logo(t.name)+'<span><strong>'+esc(nick(t.name))+'</strong><small>'+(since?t.ownerW+"–"+t.ownerL+" since the trade":"won "+(rate(t)*100).toFixed(0)+"%")+'</small></span></span><b role="cell">'+score(t)+'</b><span role="cell">'+(t.last10?score(t.last10):"—")+'</span><span role="cell">'+run(t)+'</span></button>';
     }).join("")+'</div>';
     const next=byDay(newest(week.games).filter(g=>open(g)&&(own.has(g.home)||own.has(g.away)))),shown=wholeWeek?next:next.slice(0,2),count=next.reduce((n,[,g])=>n+g.length,0);
     const line=g=>[g.away,g.home].filter(t=>own.has(t)).slice(0,1).map(t=>gameRow(g,t)).join("");
@@ -157,7 +159,7 @@
   let sort="record",query="",team=null;
 
   function teamRow(t,rank,grouped=false){
-    return '<li><button type="button" class="pf-row" data-team="'+esc(t.name)+'"><span><i>'+rank+'</i>'+logo(t.name)+'<span><strong>'+esc(nick(t.name))+'</strong><small>'+(grouped?"won "+(rate(t)*100).toFixed(0)+"%":esc(t.owner||"No owner"))+'</small></span></span><b>'+score(t)+'</b><span>'+(t.last10?score(t.last10):"—")+'</span><span>'+run(t)+'</span></button></li>';
+    return '<li><button type="button" class="pf-row"'+edge(t.name)+' data-team="'+esc(t.name)+'"><span><i>'+rank+'</i>'+logo(t.name)+'<span><strong>'+esc(nick(t.name))+'</strong><small>'+(grouped?"won "+(rate(t)*100).toFixed(0)+"%":esc(t.owner||"No owner"))+'</small></span></span><b>'+score(t)+'</b><span>'+(t.last10?score(t.last10):"—")+'</span><span>'+run(t)+'</span></button></li>';
   }
   function listMarkup(rows){
     const ranked=allTeams(rows),rank=new Map(ranked.map((t,i)=>[t.name,i+1])),q=query.trim().toLowerCase();
@@ -238,9 +240,9 @@
     let w=0;const wins=[0,...[...finals].reverse().map(g=>w+=g[g.home===name?"homeWinner":"awayWinner"]?1:0)],n=finals.length,pace=Number.isFinite(line)?line/82*n:null;
     const top=Math.max(w,pace||0,1),X=i=>34+i/n*280,Y=v=>150-v/top*130,gap=pace===null?0:w-pace,far=pace!==null&&Math.abs(Y(w)-Y(pace))>16;
     return card("THE SEASON SO FAR",pace===null?w+" wins from "+n+" games.":Math.abs(gap)<.75?"Right where they were tipped to be.":Math.abs(gap).toFixed(0)+" win"+(Math.round(Math.abs(gap))===1?"":"s")+(gap>0?" better than tipped.":" short of what was tipped."),
-      '<svg class="pf-pace" viewBox="0 0 360 178" role="img" aria-label="'+w+' wins from '+n+' games'+(pace===null?"":", against "+pace.toFixed(1)+" expected before the season")+'"><path class="grid" d="M34 150H314M34 85H314M34 20H314"/><text x="28" y="154" text-anchor="end">0</text><text x="28" y="24" text-anchor="end">'+Math.round(top)+'</text><text x="34" y="172">Game 1</text><text x="314" y="172" text-anchor="end">Game '+n+'</text>'+
+      '<svg class="pf-pace"'+edge(name)+' viewBox="0 0 360 178" role="img" aria-label="'+w+' wins from '+n+' games'+(pace===null?"":", against "+pace.toFixed(1)+" expected before the season")+'"><path class="grid" d="M34 150H314M34 85H314M34 20H314"/><text x="28" y="154" text-anchor="end">0</text><text x="28" y="24" text-anchor="end">'+Math.round(top)+'</text><text x="34" y="172">Game 1</text><text x="314" y="172" text-anchor="end">Game '+n+'</text>'+
       (pace===null?"":'<path class="tip" d="M34 150L314 '+Y(pace)+'"/>')+'<polyline points="'+wins.map((v,i)=>X(i).toFixed(1)+","+Y(v).toFixed(1)).join(" ")+'"/><circle cx="314" cy="'+Y(w)+'" r="4"/>'+
-      '<text class="now" x="322" y="'+(Y(w)+4)+'">'+w+'</text>'+(far?'<text x="322" y="'+(Y(pace)+4)+'">'+pace.toFixed(0)+'</text>':"")+'</svg><p class="pf-note"><i class="pf-key"></i>Wins'+(pace===null?"":' <i class="pf-key tip"></i>What they were tipped for ('+line+' over the season)')+'</p>');
+      '<text class="now" x="322" y="'+(Y(w)+4)+'">'+w+'</text>'+(far?'<text x="322" y="'+(Y(pace)+4)+'">'+pace.toFixed(0)+'</text>':"")+'</svg><p class="pf-note"><i class="pf-key"'+edge(name)+'></i>Wins'+(pace===null?"":' <i class="pf-key tip"></i>What they were tipped for ('+line+' over the season)')+'</p>');
   }
 
   function teamMarkup(name,d){
@@ -248,7 +250,7 @@
     const attack=feeds()?.rankOf(name,"attack"),defence=feeds()?.rankOf(name,"defence",true),games=newest(d.games||[]),finals=games.filter(g=>g.status==="FINAL").sort((x,y)=>y.date-x.date);
     const next=games.filter(g=>open(g)&&g.date>Date.now()-6*3600000).sort((x,y)=>x.date-y.date).slice(0,5);
     const price=a?a.tradeId?"arrived by trade":a.barrel?"a barrel pick":"$"+a.amount+" at the draft":"";
-    let html='<button type="button" class="pf-back" data-all-teams>← All teams</button><header class="pf-head pf-team-head">'+logo(name)+'<div><span>'+(a?esc(a.player)+" · "+price:"No owner")+'</span><h2>'+esc(name)+'</h2></div>'+(t?'<b>'+score(t)+'</b>':"")+'</header>';
+    let html='<button type="button" class="pf-back" data-all-teams>← All teams</button><header class="pf-head pf-team-head"'+(colours()?' style="--tc:'+colours().mark(name)+';--tc2:'+colours().second(name)+';--deep:'+colours().deep(name)+'"':"")+'>'+logo(name)+'<div><span>'+(a?esc(a.player)+" · "+price:"No owner")+'</span><h2>'+esc(name)+'</h2></div>'+(t?'<b>'+score(t)+'</b>':"")+'</header>';
     if(t){
       const share=mine&&t.ownerW?t.ownerW+" of "+mine.name+"’s "+mine.w+" wins came from this team.":"";
       html+=(share?'<p class="pf-lead">'+esc(share)+'</p>':"")+tiles([["In the NBA",place(rank),"of 30, on win %"],["Heading for",t.liveExpected.toFixed(0)+" wins",Number.isFinite(t.line)?"tipped for "+t.line:""],["Last 10",t.last10?score(t.last10):"—",t.streak?(t.streak.type==="W"?"won":"lost")+" the last "+(t.streak.n===1?"one":t.streak.n):""],

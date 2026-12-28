@@ -226,3 +226,9 @@ body[data-screen] #statsForNerdsScreen .nerd-topbar p{margin:4px 0 0!important;c
   .nx-teams>li{break-inside:avoid}
 }
 @media(hover:hover){.nx-chips button:hover,.nx-legend button:hover,.nx-all:hover{border-color:#7cc4ff}.nx-team:hover strong{text-decoration:underline}}
+
+/* A team's own colour on its row. Good and bad bars keep green and red. */
+.nx-teams .nx-team[style]{position:relative;padding-left:11px}
+.nx-team[style]::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:4px;border-radius:2px;background:var(--tc)}
+.nx-team[style] :is(.nx-meter>i,.nx-bar>.plain){background:var(--tc)}
+@media(max-width:430px){.nx-teams .nx-team{grid-template-columns:20px 30px minmax(0,1fr) minmax(56px,22%) 56px;gap:8px}}

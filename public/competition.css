@@ -2350,7 +2350,7 @@ body:not(.classic-main-style) #draftBoardScreen .board-team{
 /* Trade desk */
 .trade-shell{max-width:1920px;margin:0 auto;padding:0 12px 56px}
 .trade-hero{position:relative;overflow:hidden;border-top:3px solid #f3b23e;padding:30px 22px 26px;margin-bottom:12px;background:radial-gradient(circle at 88% 20%,rgba(243,178,62,.18),transparent 28%),linear-gradient(120deg,rgba(13,37,61,.98),rgba(5,15,27,.96));box-shadow:inset 0 0 0 1px rgba(119,180,226,.22)}
-.trade-hero:after{content:"↔";position:absolute;right:4%;top:-32px;font:900 180px/1 Arial;color:rgba(91,190,255,.07)}
+.trade-hero:after{content:"⇄";position:absolute;right:4%;top:-32px;font:900 180px/1 Arial;color:rgba(91,190,255,.07)}
 .trade-hero .eyebrow{color:#f3b23e}
 .trade-hero h2{position:relative;margin:4px 0 8px;font-size:clamp(38px,5vw,78px);line-height:.92;letter-spacing:.02em}
 .trade-hero p{position:relative;max-width:780px;margin:0;color:#bdd0e4;font-size:16px}
@@ -2753,3 +2753,17 @@ body:not(.classic-main-style) #draftBoardScreen .board-team{
 .cv-leader-list li>span small{font:12px/1.4 Arial,sans-serif}
 .cv-leader-list li>b{display:inline-block;width:54px;font:800 18px/1.2 Arial,sans-serif;color:#fff;text-align:right;vertical-align:middle}
 .cv-note{margin:8px 0 0;font:12px/1.4 Arial,sans-serif;color:#a9c1d4}
+
+/* Team colours: a bar split by team, and the edge of each game. */
+.tc-bar{display:flex;gap:2px;overflow:hidden;border-radius:3px}
+.tc-bar>i{flex:1 1 0;min-width:2px}
+#competitionRace .comp-race-row:has(.cv-wins)::after{content:none}
+#competitionRace .cv-wins{position:absolute;left:0;bottom:0;width:var(--prob);height:5px}
+@media(max-width:820px){
+  /* Wider screens already fill each half of a game with its team's colours. */
+  #competitionScreen #competitionGames .comp-game[style]{border-left:1px solid #20364f!important}
+  #competitionGames .comp-game[style]>.comp-game-main{position:relative}
+  #competitionGames .comp-game[style]>.comp-game-main::before{content:"";position:absolute;z-index:1;inset:0 auto 0 0;width:5px;background:linear-gradient(var(--away) 0 calc(50% - 1px),#06101c 0 calc(50% + 1px),var(--home) 0)}
+}
+.cv-best>div[style],.cv-leader[style]{position:relative;overflow:hidden}
+.cv-best>div[style]::before,.cv-leader[style]::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--tc)}

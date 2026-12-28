@@ -172,8 +172,8 @@
     const clubs=[...new Set(item.teams)].map(n=>typeof teamByName==="function"?teamByName(n):null).filter(Boolean).slice(0,2);
     const logos=clubs.map(t=>'<img src="'+esc(logoUrl(t[1]))+'" alt="'+esc(t[0])+'" loading="lazy" onerror="this.hidden=true">').join("");
     const watch=item.game?window.cvLeagueData?.videoFor(item.game):null,stamp=item.report?new Date(item.report.published).toLocaleString("en-AU",{timeZone:SYDNEY,weekday:"short",hour:"numeric",minute:"2-digit"}):"";
-    return '<article class="cv-digest-card" style="--digest-accent:'+esc(clubs.length===1?clubs[0][2]:label)+';--digest-label:'+label+'"><div class="cv-digest-top"><small>'+esc(item.tag+(item.owner?" · "+item.owner:""))+'</small>'+(logos?'<div class="cv-digest-logos">'+logos+'</div>':'')+'</div><strong>'+esc(item.title)+'</strong><p>'+esc(item.copy)+'</p>'+
-      (item.report?'<a class="cv-digest-source" href="'+esc(item.report.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.report.source)+' · '+esc(stamp)+' · Read report ↗</a>':'')+(watch?'<a class="cv-digest-source" href="'+esc(watch)+'" target="_blank" rel="noopener noreferrer">▶ Watch the highlights</a>':'')+'</article>';
+    return '<article class="cv-digest-card" style="--digest-accent:'+esc(clubs.length===1?window.cvTeamColours?.mark(clubs[0][0])||clubs[0][2]:label)+';--digest-label:'+label+'"><div class="cv-digest-top"><small>'+esc(item.tag+(item.owner?" · "+item.owner:""))+'</small>'+(logos?'<div class="cv-digest-logos">'+logos+'</div>':'')+'</div><strong>'+esc(item.title)+'</strong><p>'+esc(item.copy)+'</p>'+
+      (item.report?'<a class="cv-digest-source" href="'+esc(item.report.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.report.source)+' · '+esc(stamp)+' · Read report</a>':'')+(watch?'<a class="cv-digest-source" href="'+esc(watch)+'" target="_blank" rel="noopener noreferrer">► Watch the highlights</a>':'')+'</article>';
   }
 
   let context=null,articles=[],newsAt=0,loadingGames=false;const summaries=new Map();
@@ -199,7 +199,7 @@
     const root=document.getElementById("competitionDailyNumbers");if(!root||!context)return;
     const items=pick({...context,articles,summaries,snapshots:state.competitionSnapshots}),position=root.querySelector(".cv-daily-highlights")?.scrollLeft||0;
     const date=new Date().toLocaleDateString("en-AU",{weekday:"short",day:"numeric",month:"short",timeZone:SYDNEY});
-    root.innerHTML='<div class="cv-daily-head"><h3>Daily TL;DR</h3><span>'+esc(date)+(context.demo?' · SAMPLE':'')+'</span><button type="button" class="cv-daily-deep-link">Stats for Nerds ↗</button></div>'+
+    root.innerHTML='<div class="cv-daily-head"><h3>Daily TL;DR</h3><span>'+esc(date)+(context.demo?' · SAMPLE':'')+'</span><button type="button" class="cv-daily-deep-link">Stats for Nerds →</button></div>'+
       (items.length?'<div id="cvDailyCarousel" class="cv-daily-highlights" tabindex="0" role="group" aria-label="'+items.length+' things to know today">'+items.map(card).join("")+'</div>'+
       (items.length>1?'<div class="cv-daily-navigation"><button type="button" class="cv-daily-prev" aria-label="Previous" aria-controls="cvDailyCarousel">←</button><button type="button" class="cv-daily-next" aria-label="Next" aria-controls="cvDailyCarousel">→</button></div>':''):
       '<p class="cv-daily-empty">The daily TL;DR fills in once results arrive.</p>');
