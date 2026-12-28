@@ -4,26 +4,32 @@
 (()=>{
   "use strict";
   const MINUTE=60000,DAY=86400000,kept=new Map(),chances=new Map();
-  let videos=[],league=null,out=null;
+  let videos=[],league=null,out=null,leaders=null;
   const esc=v=>String(v??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   const nick=name=>/Trail Blazers$/.test(name)?"Trail Blazers":String(name).split(" ").at(-1);
   const logo=name=>{const t=typeof teamByName==="function"?teamByName(name):null;return t?'<img src="'+esc(logoUrl(t[1]))+'" alt="" loading="lazy">':'<span></span>'};
 
-  function load(path,ttl){
+  // ESPN sometimes refuses the server but lets any phone ask, so ask from here when that happens.
+  const get=url=>fetch(url,{signal:AbortSignal.timeout(9000)}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()});
+  const direct=ask=>import("/nba-feeds.js?v=1").then(feeds=>ask(feeds,get));
+
+  function load(path,ttl,fallback){
     const old=kept.get(path);if(old&&Date.now()<old.until)return old.promise;
-    const promise=fetch(path,{signal:AbortSignal.timeout(12000)}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(d=>{if(!d?.ok)throw new Error("Unavailable");return d});
+    const server=fetch(path,{signal:AbortSignal.timeout(12000)}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(d=>{if(!d?.ok)throw new Error("Unavailable");return d});
+    const promise=fallback?server.catch(()=>direct(fallback)):server;
     const entry={promise,until:Date.now()+ttl};kept.set(path,entry);
     promise.catch(()=>{entry.until=Math.min(entry.until,Date.now()+3*MINUTE)}); // try again soon
     return promise;
   }
   const loadHighlights=()=>load("/api/nba/highlights",10*MINUTE).then(d=>videos=Array.isArray(d.videos)?d.videos:[]).catch(()=>videos);
-  const loadLeague=()=>load("/api/nba/league",60*MINUTE).then(d=>league=d.teams||null).catch(()=>league);
+  const loadLeague=()=>load("/api/nba/league",60*MINUTE,(feeds,get)=>feeds.askLeague(get)).then(d=>league=d.teams||null).catch(()=>league);
+  const loadLeaders=()=>load("/api/nba/leaders",60*MINUTE,(feeds,get)=>feeds.askLeaders(get)).then(d=>leaders=d.leaders||null).catch(()=>leaders);
   const loadOut=()=>load("/api/nba/out",15*MINUTE).then(d=>out=Array.isArray(d.players)?d.players:null).catch(()=>out);
   // Ask for a whole day of games at once, so everyone shares the same saved answer.
   async function loadChances(ids){
     const list=[...new Set((ids||[]).map(String).filter(id=>/^\d{6,12}$/.test(id)))].sort().slice(0,16);if(!list.length)return false;
     try{
-      const d=await load("/api/nba/chances?games="+list.join(","),30*MINUTE);let changed=false;
+      const d=await load("/api/nba/chances?games="+list.join(","),30*MINUTE,(feeds,get)=>feeds.askChances(list,get));let changed=false;
       for(const [id,home] of Object.entries(d.chances||{}))if(home>0&&home<100&&chances.get(id)!==home){chances.set(id,home);changed=true}
       return changed;
     }catch(_){return false}
@@ -38,6 +44,8 @@
     const odds=p=>Math.log(p/(1-p)),mixed=ESPN_SHARE*odds(espn)+(1-ESPN_SHARE)*odds(ours);
     return 1/(1+Math.exp(-mixed));
   }
+  // What ESPN alone gave the home team, as a percentage. Used to look back at finished games.
+  const espnChance=id=>chances.get(String(id))??null;
   const homeChance=(id,ours)=>mixChance(ours,chances.has(String(id))?chances.get(String(id))/100:NaN);
 
   // Videos are filed under the date in the United States, where the game was played.
@@ -132,6 +140,6 @@
     const show=()=>{const html=markup();if(html&&element.isConnected){element.innerHTML=html;element.hidden=false}return !!html};
     if(!show())void ready().then(show);
   }
-  window.cvLeagueData={loadHighlights,loadLeague,loadOut,loadChances,homeChance,videoFor,watchRow,teamOfPlayer,missing,ownerOut,outSection,secondOpinion,teamTable,rankOf,fill,
-    math:{mixChance,missing,espnTotal,rankOf,usDay},use:data=>{if("videos" in data)videos=data.videos;if("league" in data)league=data.league;if("out" in data)out=data.out}};
+  window.cvLeagueData={loadHighlights,loadLeague,loadLeaders,loadOut,loadChances,homeChance,espnChance,direct,videoFor,watchRow,teamOfPlayer,missing,ownerOut,outSection,secondOpinion,teamTable,rankOf,fill,
+    math:{mixChance,missing,espnTotal,rankOf,usDay},use:data=>{if("videos" in data)videos=data.videos;if("league" in data)league=data.league;if("out" in data)out=data.out;if("chances" in data)for(const [id,home] of Object.entries(data.chances))chances.set(id,home)}};
 })();

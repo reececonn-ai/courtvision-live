@@ -130,3 +130,63 @@ export function playersOut(data) {
     return [{ name: player.fullName, team, games, points: games ? round(Number(season.averageStats?.["0"])) || 0 : 0, minutes: games ? round(Number(season.stats?.["40"]) / games) || 0 : 0 }];
   });
 }
+
+/* ---------- ESPN headlines ---------- */
+
+export const ESPN_NEWS_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=50";
+
+export function espnNews(data) {
+  return (Array.isArray(data?.articles) ? data.articles : []).slice(0, 50).map(a => ({
+    source: "ESPN",
+    headline: String(a.headline || "").slice(0, 180),
+    summary: String(a.description || a.story || "").replace(/<[^>]*>/g, "").slice(0, 260),
+    published: String(a.published || a.lastModified || ""),
+    image: (a.images || []).map(i => String(i.url || "")).find(u => /^https:\/\/(?:[a-z0-9-]+\.)*espncdn\.com\//i.test(u)) || "",
+    teams: (a.categories || []).filter(c => c.type === "team" || c.team).map(c => ({ id: String(c.team?.id || c.id || ""), name: String(c.team?.displayName || c.team?.description || c.description || "") })),
+    url: String(a.links?.web?.href || a.links?.mobile?.href || ""),
+    category: /injur|out for|questionable|doubtful|ruled out|surgery|availability/i.test(a.headline || "") ? "INJURY" :
+      /trad|sign|waiv|acquir|deal|contract/i.test(a.headline || "") ? "ROSTER" : "NBA NEWS",
+  })).filter(a => a.headline && /^https:\/\/(www\.)?espn\.com\//.test(a.url));
+}
+
+/* ---------- League leaders ---------- */
+
+const LEADER_STATS = [
+  ["points", "offensive", "avgPoints"], ["rebounds", "general", "avgRebounds"], ["assists", "offensive", "avgAssists"],
+  ["threes", "offensive", "avgThreePointFieldGoalsMade"], ["steals", "defensive", "avgSteals"], ["blocks", "defensive", "avgBlocks"],
+];
+export const leadersUrl = (group, stat) => "https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/statistics/byathlete?isqualified=true&page=1&limit=5&season=2027&seasontype=2&sort=" + encodeURIComponent(group + "." + stat + ":desc");
+
+export function leaderRows(data, group, stat) {
+  const at = (data?.categories || []).find(c => c.name === group)?.names?.indexOf(stat) ?? -1;
+  return at < 0 ? [] : (data.athletes || []).flatMap(({ athlete, categories }) => {
+    const value = Number(categories?.find(c => c.name === group)?.values?.[at] ?? NaN), team = TEAM_IDS[athlete?.teamId];
+    return athlete?.displayName && team && Number.isFinite(value) ? [{ id: String(athlete.id || ""), name: athlete.displayName, team, value: round(value) }] : [];
+  }).slice(0, 5);
+}
+
+/* ---------- Asking ----------
+   The server asks first and shares the answer with everyone. ESPN sometimes
+   refuses the server, so a phone can then ask for itself with the same code. */
+
+export async function askChances(ids, get) {
+  const found = await Promise.allSettled(ids.map(async id => [id, homeChance(await get(chanceUrl(id)))]));
+  const chances = Object.fromEntries(found.flatMap(r => r.status === "fulfilled" && r.value[1] !== null ? [r.value] : []));
+  if (!Object.keys(chances).length) throw new Error("No chances published");
+  return { chances };
+}
+
+export async function askLeague(get) {
+  const [stats, power] = await Promise.allSettled([get(TEAM_STATS_URL), get(POWER_INDEX_URL)]);
+  const teams = leagueTable(stats.value, power.value);
+  if (Object.keys(teams).length < 30) throw new Error("Incomplete league table");
+  return { teams };
+}
+
+export async function askLeaders(get) {
+  const found = await Promise.allSettled(LEADER_STATS.map(async ([key, group, stat]) => [key, leaderRows(await get(leadersUrl(group, stat)), group, stat)]));
+  const leaders = Object.fromEntries(found.flatMap(r => r.status === "fulfilled" && r.value[1].length ? [r.value] : []));
+  // A half-filled board looks broken, so it is all six or nothing.
+  if (Object.keys(leaders).length < LEADER_STATS.length) throw new Error("Incomplete leaders");
+  return { leaders };
+}

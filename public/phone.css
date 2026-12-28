@@ -25,10 +25,9 @@
 
   body[data-screen]:not(.classic-main-style) #competitionScreen .comp-topbar{padding:12px 4px!important}
   #competitionScreen .comp-eyebrow{display:none}
-  body[data-screen]:not(.classic-main-style) #competitionScreen .comp-title-row h2{font-size:22px!important;white-space:nowrap}
-  #competitionScreen .comp-title-row{align-items:center!important;margin-top:10px!important}
+  /* The menu above already says which page this is. */
+  body[data-screen]:not(.classic-main-style) #competitionScreen .comp-title-row{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;margin:0!important;overflow:hidden!important;clip-path:inset(50%)}
   body[data-screen]:not(.classic-main-style) #competitionScreen .comp-data-status{font-size:13px!important;margin-top:6px!important}
-  body[data-screen] #competitionScreen .comp-mode-badge{font-size:11px!important;white-space:nowrap!important;letter-spacing:0!important;padding:5px 9px!important;min-width:0!important}
   body[data-screen] #competitionScreen .comp-season-progress :is(span,small){font-size:12px!important}
 
   /* Leader: name, record and the gap. The table right below has the rest. */
@@ -81,6 +80,34 @@
   #competitionScreen .comp-day-controls>button:last-of-type{grid-column:3;padding:0!important;font-size:0!important}
   #competitionScreen .comp-day-controls>button:last-of-type::before{content:"↻";font-size:20px}
   #competitionScreen #competitionDayHint{grid-column:1/-1;font-size:12px}
+
+  /* Glance view. The leader is already the first row of the leaderboard, and each
+     game is two lines instead of a big card. Tapping one still opens its stats. */
+  body[data-screen] #competitionScreen .comp-spotlight{display:none!important}
+  #competitionRace .cv-race-lead{display:block}
+  #competitionRace .cv-minis{display:flex;margin:3px 0 2px}
+  body[data-screen] #competitionRace .comp-projection-stack{display:none!important}
+  /* Who plays whom comes straight after the leaderboard, then the stories. */
+  #competitionScreen .competition-shell{display:flex!important;flex-direction:column}
+  #competitionScreen .competition-shell>*{order:2;min-width:0}
+  #competitionScreen .competition-shell>:is(.competition-hub-tabs,.comp-topbar,.comp-lead-grid,.comp-games-feature){order:0}
+  #competitionScreen .competition-shell>.cv-daily-strip{order:1}
+  .cv-row-team{gap:5px}
+  .cv-row-team b{font-size:14px}
+  body[data-screen] #competitionScreen #competitionGames .comp-game{min-height:0!important}
+  .cv-leader-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cv-best>div{padding:10px}
+  body[data-screen]:not(.classic-main-style) #competitionScreen .comp-games{gap:8px!important}
+  body[data-screen] #competitionScreen #competitionGames .comp-game .comp-game-main{display:grid!important;grid-template:"row row" auto/minmax(0,1fr) 92px!important;min-height:0!important}
+  body[data-screen] #competitionScreen #competitionGames .comp-game-main>:is(.comp-game-side,.comp-game-state,.comp-game-probability){display:none!important}
+  body[data-screen] #competitionScreen #competitionGames .comp-game-main>.cv-row{display:grid;grid-area:row}
+  /* The highlights button sits under "Final", beside the score. */
+  #competitionGames .comp-game:has(.game-youtube-highlights) .cv-row{min-height:84px;grid-template-columns:minmax(0,1fr) 82px}
+  #competitionGames .comp-game:has(.game-youtube-highlights) .cv-row-side{display:flex;align-self:start;align-items:baseline;gap:6px;justify-content:flex-end}
+  body[data-screen] #competitionScreen #competitionGames .comp-game-main>.game-youtube-highlights{grid-area:1/2;align-self:end;justify-self:end;display:grid;place-items:center;width:82px;min-height:44px;margin:0 8px 7px 0;padding:0;border:1px solid #744354;border-radius:8px}
+  #competitionGames .comp-game-main>.game-youtube-highlights>*{display:none}
+  #competitionGames .comp-game-main>.game-youtube-highlights::before{content:"Find video";font:700 13px/1 Arial,sans-serif}
+  #competitionGames .comp-game-main>.game-youtube-highlights.is-ready::before{content:"▶ Watch"}
 
   /* Full table */
   body[data-screen] #competitionScreen .comp-player-card{margin:0!important;padding:0!important}
