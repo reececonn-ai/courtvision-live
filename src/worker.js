@@ -1,15 +1,9 @@
-const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+import {
+  HIGHLIGHTS_URL, PLAYERS_OUT_FILTER, PLAYERS_OUT_URL, POWER_INDEX_URL, TEAM_STATS_URL,
+  chanceUrl, homeChance, leagueTable, mergeHighlights, parseHighlights, playersOut, rssNews
+} from "./nba-feeds.js";
 
-// Parse the bounded public CBS RSS feed without fetching individual articles.
-function cbsNews(xml) {
-  const clean = value => String(value || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]*>/g, '').replace(/&#(x[0-9a-f]+|\d+);/gi, (_, n) => {const code=n[0].toLowerCase()==='x'?parseInt(n.slice(1),16):Number(n);return code>0&&code<=0x10ffff?String.fromCodePoint(code):''}).replace(/&(?:amp|lt|gt|quot|apos|nbsp);/g, m => ({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&nbsp;':' '}[m])).trim();
-  return [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].slice(0,50).flatMap(match => {
-    const field = name => clean(match[1].match(new RegExp('<'+name+'\\b[^>]*>([\\s\\S]*?)<\\/'+name+'>','i'))?.[1]);
-    const headline=field('title'),url=field('link'),date=Date.parse(field('pubDate'));
-    if(!headline||!Number.isFinite(date)||!/^https:\/\/www\.cbssports\.com\/nba\/news\//i.test(url))return [];
-    return [{headline:headline.slice(0,180),summary:field('description').slice(0,260),url,published:new Date(date).toISOString(),source:'CBS Sports',teams:[]}];
-  });
-}
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 
 const ALL_TEAMS = [
   "Atlanta Hawks","Boston Celtics","Brooklyn Nets","Charlotte Hornets","Chicago Bulls","Cleveland Cavaliers",
@@ -124,6 +118,32 @@ function mergeDailySnapshot(list, snapshot, max = 220) {
     .slice(-max);
 }
 
+// Small answers built from other free feeds, shared by everyone. Failures are
+// remembered briefly too, so a feed that is down is not asked again on every visit.
+async function sharedFeed(url, ttl, ctx, build) {
+  const cache = caches.default, key = new Request(url.origin + url.pathname + url.search, { method: "GET" });
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  let body, seconds = ttl;
+  try { body = { ok: true, fetchedAt: new Date().toISOString(), ...await build() }; }
+  catch (error) { console.warn(url.pathname, "unavailable", String(error?.message || error)); body = { ok: false, error: "Temporarily unavailable" }; seconds = 180; }
+  const response = json(body);
+  response.headers.set("cache-control", "public, max-age=" + Math.min(seconds, 300) + ", s-maxage=" + seconds);
+  ctx.waitUntil(cache.put(key, response.clone()));
+  return response;
+}
+
+async function fetchFeed(url, headers = {}, type = "json") {
+  const response = await fetch(url, { headers: { accept: type === "json" ? "application/json" : "application/xml, text/xml", ...headers }, signal: AbortSignal.timeout(7500) });
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  if (type === "json") return response.json();
+  // Some older feeds are not UTF-8, which would garble names like Dončić.
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength > 1500000) throw new Error("Feed too large");
+  const start = new TextDecoder().decode(bytes.slice(0, 120));
+  return new TextDecoder(/encoding=["']iso-8859-1/i.test(start) ? "windows-1252" : "utf-8").decode(bytes);
+}
+
 async function cachedNbaResponse(request, upstreamUrl, ttl, ctx, bypass = false) {
   const cache = caches.default;
   const cacheUrl = new URL(request.url);
@@ -138,11 +158,16 @@ async function cachedNbaResponse(request, upstreamUrl, ttl, ctx, bypass = false)
     }
   }
 
-  const upstream = await fetch(upstreamUrl, {
+  const ask = url => fetch(url, {
     signal: AbortSignal.timeout(7500),
     headers: { "accept": "application/json" },
     cf: { cacheTtl: 0, cacheEverything: false },
   });
+  let upstream = await ask(upstreamUrl);
+  // ESPN now and then refuses one address. The same data is on its other one.
+  if (!upstream.ok && upstream.status !== 404 && upstreamUrl.startsWith("https://site.api.espn.com/")) {
+    upstream = await ask(upstreamUrl.replace("https://site.api.", "https://site.web.api."));
+  }
   if (!upstream.ok) {
     return json({ ok: false, error: "NBA upstream unavailable", status: upstream.status }, 502);
   }
@@ -554,7 +579,7 @@ export default {
     // One shared news cache; short enough to surface notable live injury reports.
     // Never touches the draft Durable Object or triggers scheduled background work.
     if (url.pathname === "/api/nba/news") {
-      const key = new Request(url.origin + "/api/nba/news?layout=5", { method: "GET" });
+      const key = new Request(url.origin + "/api/nba/news?layout=6", { method: "GET" });
       const cache = caches.default;
       const hit = await cache.match(key);
       if (hit) return hit;
@@ -578,12 +603,11 @@ export default {
             /trad|sign|waiv|acquir|deal|contract/i.test(a.headline || "") ? "ROSTER" : "NBA NEWS",
         })).filter(a => a.headline && /^https:\/\/(www\.)?espn\.com\//.test(a.url));
         })(),(async()=>{
-          const upstream=await fetch('https://www.cbssports.com/rss/headlines/nba/',{headers:{accept:'application/rss+xml, application/xml, text/xml'},signal:AbortSignal.timeout(5500)});
-          if(!upstream.ok)throw new Error('CBS news unavailable');
-          const xml=await upstream.text();if(xml.length>1500000||!/<rss\b/i.test(xml))throw new Error('Invalid CBS feed');
-          return cbsNews(xml);
+          return rssNews(await fetchFeed('https://www.cbssports.com/rss/headlines/nba/',{},'xml'),'CBS Sports',/^https:\/\/www\.cbssports\.com\/nba\/news\//i);
+        })(),(async()=>{
+          return rssNews(await fetchFeed('https://basketball.realgm.com/rss/wiretap/0/0.xml',{},'xml'),'RealGM',/^https:\/\/basketball\.realgm\.com\/wiretap\/\d+\//i);
         })()]);
-        const sources=results.map((r,i)=>({name:i?'CBS Sports':'ESPN',ok:r.status==='fulfilled',count:r.status==='fulfilled'?r.value.length:0}));
+        const sources=results.map((r,i)=>({name:['ESPN','CBS Sports','RealGM'][i],ok:r.status==='fulfilled',count:r.status==='fulfilled'?r.value.length:0}));
         if(!sources.some(s=>s.ok&&s.count))throw new Error('News unavailable');
         const articles=results.flatMap(r=>r.status==='fulfilled'?r.value:[]).sort((a,b)=>Date.parse(b.published)-Date.parse(a.published));
         const response = json({ ok: true, sources, fetchedAt: new Date().toISOString(), articles });
@@ -672,23 +696,67 @@ export default {
       if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
       const kind = url.searchParams.get("kind");
       const team = String(url.searchParams.get("team") || "").toLowerCase();
-      const game = String(url.searchParams.get("game") || "");
       let upstream, ttl = 120;
       if (["teamstats", "teamnews"].includes(kind)) {
         if (!/^[a-z0-9]{2,4}$/.test(team)) return json({ ok: false, error: "Invalid team" }, 400);
-        upstream = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + team + (kind === "teamstats" ? "/statistics?season=2027&seasontype=2" : "/news");
-        ttl = kind === "teamnews" ? 1800 : 900;
-      } else if (kind === "nbaschedule") {
-        upstream = "https://cdn.nba.com/static/json/staticData/scheduleLeagueV2.json"; ttl = 3600;
-      } else if (["nbabox", "nbaplays"].includes(kind)) {
-        if (!/^\d{10}$/.test(game)) return json({ ok: false, error: "Invalid NBA game" }, 400);
-        upstream = "https://cdn.nba.com/static/json/liveData/" + (kind === "nbabox" ? "boxscore/boxscore_" : "playbyplay/playbyplay_") + game + ".json"; ttl = 60;
-      } else if (kind === "leagueteams") {
-        const params = new URLSearchParams({ Season: "2026-27", SeasonType: "Regular Season", LeagueID: "00", PerMode: "PerGame", MeasureType: "Advanced", LastNGames: "0", Month: "0", OpponentTeamID: "0", PaceAdjust: "N", PlusMinus: "N", Rank: "N", Period: "0", TeamID: "0", PORound: "0", Conference: "", DateFrom: "", DateTo: "", Division: "", GameScope: "", GameSegment: "", Location: "", Outcome: "", PlayerExperience: "", PlayerPosition: "", SeasonSegment: "", ShotClockRange: "", StarterBench: "", VsConference: "", VsDivision: "", TwoWay: "" });
-        upstream = "https://stats.nba.com/stats/leaguedashteamstats?" + params; ttl = 3600;
+        upstream = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + team + "/statistics?season=2027&seasontype=2";
+        ttl = 900;
+        if (kind === "teamnews") { upstream = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=6&team=" + team; ttl = 1800; }
       } else return json({ ok: false, error: "Unknown statistics feed" }, 400);
       try { return await cachedNbaResponse(request, upstream, ttl, ctx); }
       catch (_) { return json({ ok: false, error: "Optional statistics feed unavailable" }, 502); }
+    }
+
+    // Whole-game highlights from the NBA's own YouTube channel, plus its nightly recap.
+    if (url.pathname === "/api/nba/highlights") {
+      if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
+      url.search = "";
+      return sharedFeed(url, 600, ctx, async () => {
+        const cache = caches.default, archive = new Request(url.origin + "/api/nba/highlights?archive=1", { method: "GET" });
+        const older = await cache.match(archive).then(r => r?.json()).catch(() => null);
+        const videos = mergeHighlights(older, parseHighlights(await fetchFeed(HIGHLIGHTS_URL, {}, "xml")));
+        const saved = json(videos);
+        saved.headers.set("cache-control", "public, max-age=691200");
+        ctx.waitUntil(cache.put(archive, saved));
+        return { videos };
+      });
+    }
+
+    // ESPN's chance of each home team winning. One small request per game, shared for half an hour.
+    if (url.pathname === "/api/nba/chances") {
+      if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
+      const ids = [...new Set(String(url.searchParams.get("games") || "").split(","))].sort();
+      if (ids.length > 16 || !ids.every(id => /^\d{6,12}$/.test(id))) return json({ ok: false, error: "Invalid games" }, 400);
+      url.search = "?games=" + ids.join(",");
+      return sharedFeed(url, 1800, ctx, async () => {
+        const found = await Promise.allSettled(ids.map(async id => [id, homeChance(await fetchFeed(chanceUrl(id)))]));
+        const chances = Object.fromEntries(found.flatMap(r => r.status === "fulfilled" && r.value[1] !== null ? [r.value] : []));
+        if (!Object.keys(chances).length) throw new Error("No chances published");
+        return { chances };
+      });
+    }
+
+    // Attack, defence and pace for all 30 teams, with ESPN's own forecast of final wins.
+    if (url.pathname === "/api/nba/league") {
+      if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
+      url.search = "";
+      return sharedFeed(url, 3600, ctx, async () => {
+        const [stats, power] = await Promise.allSettled([fetchFeed(TEAM_STATS_URL), fetchFeed(POWER_INDEX_URL)]);
+        const teams = leagueTable(stats.value, power.value);
+        if (Object.keys(teams).length < LEAGUE_TEAMS) throw new Error("Incomplete league table");
+        return { teams };
+      });
+    }
+
+    // Players listed as out, with how much they were scoring.
+    if (url.pathname === "/api/nba/out") {
+      if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405);
+      url.search = "";
+      return sharedFeed(url, 900, ctx, async () => {
+        const data = await fetchFeed(PLAYERS_OUT_URL, { "x-fantasy-filter": PLAYERS_OUT_FILTER });
+        if (!Array.isArray(data?.players)) throw new Error("Unexpected player list");
+        return { players: playersOut(data) };
+      });
     }
 
     if (url.pathname === "/api/nba/summary") {

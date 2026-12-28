@@ -209,7 +209,9 @@
 
     return '<div class="ns-scroll-feed">'+
       '<section class="ns-section ns-feed-block ns-power"><div class="ns-section-title"><span class="ns-kicker">POWER BOARD</span><h3>Who has the strongest forecast?</h3><p>Ranked by projected finish. Title chance is simulated; actual W–L is earned.</p></div><div class="ns-power-grid">'+power+'</div></section>'+
+      '<section class="ns-section ns-feed-block" id="nsSecondOpinion" hidden></section>'+
       forecastLab(rows,recent)+
+      '<section class="ns-section ns-feed-block" id="nsWhosOut" hidden></section>'+
       '<section class="ns-section ns-feed-block ns-portfolios"><div class="ns-section-title"><span class="ns-kicker">CARRYING / HOLDING BACK</span><h3>Who’s helping, who’s hurting?</h3><p>Wins minus losses for each team. They add up to the owner’s total.</p></div><div class="ns-portfolio-story-grid">'+portfolios+'</div></section>'+
     '</div>';
   }
@@ -277,7 +279,8 @@
     latest={rows,games,recent,demo};
     const root=document.getElementById("nerdStudio");if(!root)return;
     document.getElementById("nerdClassic")?.remove();
-    root.innerHTML=numbersLab(rows,games,recent)+
+    const jumped=root.querySelector('.ns-jump')?.scrollLeft||0;
+    root.innerHTML='<nav class="ns-jump" aria-label="Jump to a section" hidden></nav>'+numbersLab(rows,games,recent)+
       '<section class="ns-section ns-bargain" id="nsBestValue"><div class="ns-section-title"><span class="ns-kicker">DRAFT ECONOMICS</span><h3>Who got the best value?</h3></div><div id="nsBestValueBody">'+bestValueLab(rows)+'</div></section>'+
       extraLabs(rows,recent,demo)+
       '<section class="ns-section ns-momentum"><div class="ns-section-title"><span class="ns-kicker">OWNER MOMENTUM</span><h3>Every twist. Every contender.</h3></div>'+historyChart(rows,demo,root.clientWidth||960)+'</section>'+
@@ -285,6 +288,23 @@
       strengthMatrix(rows);
     bindValueTabs(root.querySelector('#nsBestValueBody'),rows);
     bindTradeLens(root,rows,recent);
+    const extra=window.cvLeagueData;
+    if(extra&&!demo){
+      extra.fill(root.querySelector('#nsSecondOpinion'),extra.loadLeague,()=>extra.secondOpinion(rows));
+      extra.fill(root.querySelector('#nsWhosOut'),extra.loadOut,()=>extra.outSection(rows));
+      void Promise.allSettled([extra.loadLeague(),extra.loadOut()]).then(()=>jumpMenu(root));
+    }
+    jumpMenu(root);root.querySelector('.ns-jump').scrollLeft=jumped;
+  }
+
+  // The page is long, so let people go straight to the part they want.
+  const JUMPS={"POWER BOARD":"Title race","SECOND OPINION":"ESPN’s view","FORECAST TRACKER":"Forecast","FORM CHECK":"Form","WHO’S MISSING":"Who’s out","CARRYING / HOLDING BACK":"Carrying","DRAFT ECONOMICS":"Best value","LUCKY OR LEGIT?":"Luck","TRADE LENS":"Trade lens","THE RECORD SHELF":"Records","OWNER MOMENTUM":"Trend","EXPECTATION TRACKER":"Beating the tips","STRENGTH MATRIX":"Head to head"};
+  function jumpMenu(root){
+    const menu=root.querySelector('.ns-jump');if(!menu)return;
+    const parts=[...root.querySelectorAll('.ns-section:not([hidden])')].map(section=>({section,label:JUMPS[section.querySelector('.ns-kicker')?.textContent.trim()]})).filter(x=>x.label);
+    menu.innerHTML=parts.map((x,i)=>'<button type="button" data-jump="'+i+'">'+esc(x.label)+'</button>').join('');
+    menu.hidden=parts.length<3;
+    menu.onclick=e=>{const target=parts[e.target.closest('[data-jump]')?.dataset.jump]?.section;if(target)target.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'})};
   }
 
   function toggle(){

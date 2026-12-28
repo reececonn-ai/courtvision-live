@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>NBA TEAM DRAFT DAY</title>
-<link rel="stylesheet" href="/competition.css?v=comp87">
+<link rel="stylesheet" href="/competition.css?v=comp88">
 <link rel="stylesheet" href="/nbl-hub.css?v=10">
 <style>
 :root{
@@ -4843,6 +4843,7 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
               <label class="comp-date-label" for="competitionGameDate">Pick a date <input type="date" id="competitionGameDate" onchange="pickCompetitionDate(this.value)"></label><button type="button" onclick="refreshCompetitionSlate()" aria-label="Refresh selected game date">Refresh</button>
               <span id="competitionDayHint">Times shown in Sydney time</span>
             </div>
+            <div class="comp-watch" id="competitionWatch" aria-label="NBA videos" hidden></div>
             <div class="comp-games" id="competitionGames">
               <div class="comp-empty">Today's NBA games will appear here.</div>
             </div>
@@ -4888,6 +4889,10 @@ body.teams-profile-view #revealScreen .decision-stage{display:none!important}
         <section class="owner-portfolio-section">
           <div class="owner-portfolio-head"><div><span>THE FIVE</span><h3>TEAM PERFORMANCE</h3></div><small>LIVE NBA RECORDS · OWNED CONTRIBUTION</small></div>
           <div class="owner-team-grid" id="ownerPortfolioTeams"></div>
+        </section>
+        <section class="owner-portfolio-section" id="ownerPortfolioOutBox" hidden>
+          <div class="owner-portfolio-head"><div><span>INJURY LIST</span><h3>WHO’S OUT</h3></div><small>USUAL SCORING THIS SEASON</small></div>
+          <div class="owner-out" id="ownerPortfolioOut"></div>
         </section>
         <div class="owner-portfolio-columns">
           <section class="owner-portfolio-section">
@@ -7298,13 +7303,14 @@ setTimeout(cvStartSync,80);
 </script>
 <script src="/daily-availability.js?v=4"></script>
 <script src="/nbl-hub.js?v=11"></script>
-<script src="/season-model.js?v=1"></script>
-<script src="/daily-brief.js?v=1"></script>
-<script src="/competition.js?v=comp67"></script>
+<script src="/season-model.js?v=2"></script>
+<script src="/league-data.js?v=1"></script>
+<script src="/daily-brief.js?v=2"></script>
+<script src="/competition.js?v=comp68"></script>
 <script src="/trades.js?v=3"></script>
-<script src="/nerd-studio.js?v=37"></script>
-<script src="/nba-insights.js?v=1"></script>
-<script src="/nba-news.js?v=10" defer></script>
+<script src="/nerd-studio.js?v=38"></script>
+<script src="/nba-insights.js?v=2"></script>
+<script src="/nba-news.js?v=11" defer></script>
 
 <nav class="mobile-nav" aria-label="Main navigation"><button type="button" onclick="openCompetitionBoard()">COMPETITION</button><label class="owner-profile-nav"><span class="nav-select-label">OWNER PROFILE</span><select class="owner-profile-nav-select" aria-label="Choose owner profile" onchange="chooseOwnerProfile(this)"><option value="">OWNER PROFILE</option></select></label><button type="button" onclick="openStatsForNerds()">STATS FOR NERDS</button><button type="button" onclick="openTeamsHub()">TEAM STATS</button><button type="button" onclick="openNblHub()">NBL HUB</button><button type="button" onclick="openTradeDesk()">TRADE</button><button type="button" onclick="openDraftBoard()">DRAFT BOARD</button><button type="button" onclick="openSettings()">MORE</button></nav>
 </body>
