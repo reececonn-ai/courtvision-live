@@ -64,24 +64,6 @@
     const n=parseFloat(state.teamContent?.[name]?.wins);
     return Number.isFinite(n)?n:null;
   }
-  function hashSeed(text){
-    let h=2166136261;
-    for(const ch of String(text)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}
-    return h>>>0;
-  }
-  function seededRng(seed){
-    let a=(seed>>>0)||0x9e3779b9;
-    return ()=>{
-      a|=0;a=a+0x6D2B79F5|0;
-      let t=Math.imul(a^a>>>15,1|a);
-      t=t+Math.imul(t^t>>>7,61|t)^t;
-      return ((t^t>>>14)>>>0)/4294967296;
-    };
-  }
-  function normalSample(rng=Math.random){
-    let u=0,v=0;while(!u)u=rng();while(!v)v=rng();
-    return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);
-  }
   function seededNoise(seed){
     const x=Math.sin(seed*12.9898+78.233)*43758.5453;return x-Math.floor(x);
   }
@@ -110,9 +92,9 @@
     if(!Array.isArray(state.competitionSnapshots))state.competitionSnapshots=[];
     const idx=state.competitionSnapshots.findIndex(x=>x.key===snapshot.key&&!!x.demo===!!snapshot.demo);
     if(idx>=0){
-      const oldAt=Date.parse(state.competitionSnapshots[idx]?.at||0)||0;
-      const newAt=Date.parse(snapshot.at||0)||0;
-      if(newAt>=oldAt)state.competitionSnapshots[idx]=snapshot;
+      const old=state.competitionSnapshots[idx],oldAt=Date.parse(old?.at||0)||0,newAt=Date.parse(snapshot.at||0)||0;
+      const oldModel=Number(old?.model)||1,newModel=Number(snapshot.model)||1;
+      if(newModel>oldModel||(newModel===oldModel&&newAt>=oldAt))state.competitionSnapshots[idx]=snapshot;
     }else{
       state.competitionSnapshots.push(snapshot);
     }
@@ -122,13 +104,69 @@
       .slice(-220);
   }
 
+  // Who owned what, and which wins had been banked, at a moment in the past.
+  // Starts from today and steps back through completed trades, so a trade never
+  // rewrites the days before it. Names are today's, so renames never split history.
+  function leagueAt(at){
+    const cut=Date.parse(at),when=e=>Date.parse(e.at)||0;
+    const events=[...(state.tradeLedger?.events||[])].sort((a,b)=>when(a)-when(b));
+    const owner=Object.fromEntries(Object.entries(state.assignments||{}).map(([team,a])=>[team,a.player]));
+    for(const e of events.filter(e=>when(e)>cut).reverse()){owner[e.offeredTeam]=e.requester;owner[e.requestedTeam]=e.partner}
+    const teams={},banked=Object.fromEntries((state.players||[]).map(p=>[p.name,{w:0,l:0}]));
+    for(const e of events.filter(e=>when(e)<=cut)){
+      for(const [team,from,to,r] of [[e.offeredTeam,e.requester,e.partner,e.offeredRecord],[e.requestedTeam,e.partner,e.requester,e.requestedRecord]]){
+        const start=teams[team]||{w:0,l:0},bank=banked[from]||(banked[from]={w:0,l:0});
+        bank.w+=Math.max(0,(Number(r?.w)||0)-start.w);bank.l+=Math.max(0,(Number(r?.l)||0)-start.l);
+        teams[team]={owner:to,w:Number(r?.w)||0,l:Number(r?.l)||0};
+      }
+    }
+    for(const team of Object.keys(owner))teams[team]={w:0,l:0,...teams[team],owner:owner[team]};
+    return {players:(state.players||[]).map(p=>({name:p.name,teams:Object.keys(owner).filter(t=>owner[t]===p.name)})),ledger:{banked,teams,events}};
+  }
+
+  // Add scoring margins to past standings. Days before the server recorded them
+  // come from final scores (season-margins.json); any other gap is filled evenly
+  // between the days either side.
+  let seasonMargins=null;
+  async function loadSeasonMargins(){
+    if(seasonMargins)return seasonMargins;
+    try{const r=await fetch("/season-margins.json");if(r.ok)seasonMargins=await r.json()}catch(_){}
+    return seasonMargins||{teams:[],days:{}};
+  }
+  function withMargins(days,known,latest){
+    const order=new Map((known.teams||[]).map((t,i)=>[t,i])),out=days.map(d=>({...d,records:Object.fromEntries(Object.entries(d.records).map(([t,r])=>[t,{...r}]))}));
+    for(const name of TEAM_DATA.map(t=>t[0])){
+      const points=[{n:0,total:0}],gaps=[];
+      const settle=(n,total)=>{
+        const from=points.at(-1);
+        for(const r of gaps.splice(0)){const at=n>from.n?(r.w+r.l-from.n)/(n-from.n):0;r.margin=(from.total+(total-from.total)*at)/(r.w+r.l)}
+        points.push({n,total});
+      };
+      for(const d of out){
+        const r=d.records[name],n=r?r.w+r.l:0;if(!n)continue;
+        const saved=known.days?.[d.key]?.[order.get(name)];
+        if(Number.isFinite(r.margin))settle(n,r.margin*n);
+        else if(Number.isFinite(saved)){r.margin=saved/n;settle(n,saved)}
+        else gaps.push(r);
+      }
+      const now=latest?.[name],n=now?now.w+now.l:0;
+      if(gaps.length&&n&&Number.isFinite(now.margin))settle(n,now.margin*n);
+    }
+    return out;
+  }
+
+  const pastDays=new Map();
   function snapshotFromRecords(raw){
-    if(!raw?.key||!raw.records||typeof raw.records!=="object")return null;
+    if(!raw?.key||!fullRecords(raw.records))return null;
     if(raw.key<REGULAR_SEASON_KEY)return null;
-    const rows=calculateProbabilities(ownerSummaries(raw.records),3000);
-    return {
+    const at=raw.at||raw.key+"T12:00:00Z";
+    const signature=at+JSON.stringify([state.players.map(p=>p.name),state.tradeLedger?.events||[],Object.values(raw.records).map(r=>r.margin)]);
+    if(pastDays.get(raw.key)?.signature===signature)return pastDays.get(raw.key).snapshot;
+    const rows=calculateProbabilities(ownerSummaries(raw.records,leagueAt(at)));
+    const snapshot={
       key:raw.key,
-      at:raw.at||new Date().toISOString(),
+      at,
+      model:2,
       demo:false,
       source:"server-standings",
       rows:rows.map((r,i)=>({
@@ -137,6 +175,8 @@
         probability:+r.probability.toFixed(2)
       }))
     };
+    pastDays.set(raw.key,{signature,snapshot});
+    return snapshot;
   }
 
   async function loadSeasonMemory(force=false){
@@ -146,9 +186,11 @@
     try{
       const r=await fetch(path,{cache:"no-store"});
       if(!r.ok)throw new Error("history HTTP "+r.status);
-      const data=await r.json();
-      for(const s of data.rich||[])mergeSeasonSnapshot(s);
-      seasonMemoryRaw=Array.isArray(data.raw)?data.raw:[];
+      const data=await r.json(),known=await loadSeasonMargins();
+      seasonMemoryRaw=withMargins((Array.isArray(data.raw)?data.raw:[]).filter(d=>d?.key>=REGULAR_SEASON_KEY&&fullRecords(d.records)),known,cache.records);
+      // Official standings rebuild every day they cover. Saved summaries only fill gaps.
+      const covered=new Set(seasonMemoryRaw.map(d=>d.key));
+      for(const s of data.rich||[])if(!covered.has(s?.key))mergeSeasonSnapshot(s);
       for(const raw of seasonMemoryRaw){
         const snapshot=snapshotFromRecords(raw);
         if(snapshot)mergeSeasonSnapshot(snapshot);
@@ -256,11 +298,11 @@
       let aRows,bRows,label;
       if(g.status==="FINAL"){
         aRows=currentRows;
-        bRows=calculateProbabilities(ownerSummaries(flippedFinalRecords(records,g)),1600);
+        bRows=calculateProbabilities(ownerSummaries(flippedFinalRecords(records,g)));
         label="RESULT SWING";
       }else{
-        aRows=calculateProbabilities(ownerSummaries(scenarioRecords(records,g,true)),1600);
-        bRows=calculateProbabilities(ownerSummaries(scenarioRecords(records,g,false)),1600);
+        aRows=calculateProbabilities(ownerSummaries(scenarioRecords(records,g,true)));
+        bRows=calculateProbabilities(ownerSummaries(scenarioRecords(records,g,false)));
         label=g.status==="IN"?"LIVE SWING":"POSSIBLE SWING";
       }
       const a=probabilityMap(aRows),b=probabilityMap(bRows);
@@ -274,27 +316,6 @@
       return {...g,awayOwner:ao,homeOwner:ho,swing,owner,label,actualDelta};
     }).filter(Boolean).sort((a,b)=>b.swing-a.swing||a.date-b.date);
   }
-
-  function renderGameImpact(games,records,rows){
-    const el=$("competitionImpact");if(!el)return [];
-    const impacts=gameImpact(games,records,rows).slice(0,4);
-    if(!impacts.length){
-      el.innerHTML='<div class="comp-empty">No owned-team games on today\'s Sydney slate.</div>';
-      return impacts;
-    }
-    el.innerHTML=impacts.map(x=>{
-      const status=x.status==="SCHEDULED"?timeSydney(x.date):(x.status==="IN"?(x.detail||"LIVE"):"FINAL");
-      const owners=[x.awayOwner,x.homeOwner].filter(Boolean).join(" vs ");
-      const value=x.swing.toFixed(1)+" pts";
-      return '<article class="comp-impact-card '+x.status.toLowerCase()+'">'+
-        '<div class="comp-impact-match"><span>'+esc(shortTeam(x.away))+'</span><b>vs</b><span>'+esc(shortTeam(x.home))+'</span></div>'+
-        '<div class="comp-impact-copy"><strong>'+esc(owners||"OWNED TEAMS")+'</strong><small>'+esc(status)+' · '+esc(x.label)+'</small></div>'+
-        '<div class="comp-impact-value"><b>'+value+'</b><small>TITLE % RANGE</small></div>'+
-      '</article>';
-    }).join("");
-    return impacts;
-  }
-
 
   function demoCompetitionData(){
     const records={};
@@ -429,6 +450,8 @@
     const out=[];
     for(const ev of data?.events||[]){
       const comp=ev.competitions?.[0];if(!comp)continue;
+      // The NBA Cup final is a bonus game: it is not in the standings or anyone's record.
+      if((comp.notes||[]).some(n=>/cup.*championship|championship.*cup/i.test(String(n?.headline||"")))&&Number(ev.season?.type)===2)continue;
       // ESPN scoreboard includes preseason fixtures. Never count those toward competition.
       if(Date.parse(ev.date||comp.date||"")<REGULAR_SEASON_START)continue;
       const seasonType=Number(ev.season?.type??data?.season?.type??0);
@@ -555,31 +578,33 @@
     }
     state.tradeLedger=ledger;return ledger;
   }
-  function ownerSummaries(records){
-    const ledger=ensureTradeLedger(records);
-    return state.players.map(p=>{
-      const teams=p.teams||[],bank=ledger.banked[p.name]||{w:0,l:0};
-      let w=Number(bank.w)||0,l=Number(bank.l)||0,preseasonProjected=0,liveProjected=w,variance=0;
+  // Team strength and expected wins from season-model.js, worked out once per set of records.
+  const forecasts=new WeakMap(),noRecords={};
+  function forecast(records){
+    const key=records||noRecords;
+    if(!forecasts.has(key)||key===noRecords)forecasts.set(key,cvModel.teams(key,Object.fromEntries(TEAM_DATA.map(t=>[t[0],winLineFor(t[0])]))));
+    return forecasts.get(key);
+  }
+  function ownerSummaries(records,league=null){
+    const ledger=league?.ledger||ensureTradeLedger(records),model=forecast(records);
+    return (league?.players||state.players).map(p=>{
+      const teams=p.teams||[],bank=ledger.banked[p.name]||{w:0,l:0},squad=cvModel.squad(model,teams);
+      let w=Number(bank.w)||0,l=Number(bank.l)||0,preseasonProjected=0,liveProjected=w;
       const teamRows=teams.map(name=>{
-        const r=records[name]||{w:0,l:0},played=r.w+r.l,remaining=Math.max(0,82-played);
+        const r=records[name]||{w:0,l:0},outlook=model[name];
         const epoch=ledger.teams[name]?.owner===p.name?ledger.teams[name]:{owner:p.name,w:0,l:0};
         const ownedW=Math.max(0,r.w-(Number(epoch.w)||0)),ownedL=Math.max(0,r.l-(Number(epoch.l)||0));
         const line=winLineFor(name);
-        let preseasonRate=Number.isFinite(line)?line/82:.5;
-        preseasonRate=Math.max(.08,Math.min(.92,preseasonRate));
-        const priorGames=20;
-        let liveRate=played?(preseasonRate*priorGames+r.w)/(priorGames+played):preseasonRate;
-        liveRate=Math.max(.08,Math.min(.92,liveRate));
         const preseasonExpected=Number.isFinite(line)?line:41;
-        const liveExpected=r.w+liveRate*remaining;
+        const liveExpected=outlook?outlook.expected:r.w;
         const ownerPreseasonExpected=preseasonExpected;
-        const ownerLiveExpected=ownedW+liveRate*remaining;
-        w+=ownedW;l+=ownedL;preseasonProjected+=ownerPreseasonExpected;liveProjected+=ownerLiveExpected;variance+=remaining*liveRate*(1-liveRate);
+        const ownerLiveExpected=ownedW+liveExpected-r.w;
+        w+=ownedW;l+=ownedL;preseasonProjected+=ownerPreseasonExpected;liveProjected+=ownerLiveExpected;
         return {name,w:r.w,l:r.l,rank:r.rank||null,line,expected:liveExpected,preseasonExpected,liveExpected,ownerW:ownedW,ownerL:ownedL,ownerExpected:ownerLiveExpected,ownerPreseasonExpected,acquiredAtW:Number(epoch.w)||0,acquiredAtL:Number(epoch.l)||0,
-          pf:r.pf??null,pa:r.pa??null,margin:r.margin??null,last10:r.last10||null,streak:r.streak||null};
+          rating:outlook?.rating??null,left:outlook?.left??0,pf:r.pf??null,pa:r.pa??null,margin:r.margin??null,last10:r.last10||null,streak:r.streak||null};
       });
       const winPct=w+l?w/(w+l)*100:0;
-      return {name:p.name,w,l,winPct,teams:teamRows,projected:liveProjected,liveProjected,preseasonProjected,variance,probability:0,bankedW:Number(bank.w)||0,bankedL:Number(bank.l)||0};
+      return {name:p.name,w,l,winPct,teams:teamRows,projected:liveProjected,liveProjected,preseasonProjected,variance:squad.variance,left:squad.left,probability:0,bankedW:Number(bank.w)||0,bankedL:Number(bank.l)||0};
     });
   }
 
@@ -610,17 +635,12 @@
     return {offeredRecord,requestedRecord,at}; // the trade desk saves this as one change
   }
 
-  function calculateProbabilities(rows,sims=5000){
+  function calculateProbabilities(rows){
     if(!rows.length)return rows;
-    const seedText=rows.map(r=>r.name+":"+r.w+"-"+r.l+":"+r.projected.toFixed(4)+":"+r.variance.toFixed(4)).join("|");
-    const rng=seededRng(hashSeed(seedText));
-    const wins=Array(rows.length).fill(0);
-    for(let s=0;s<sims;s++){
-      const totals=rows.map(r=>r.projected+normalSample(rng)*Math.sqrt(Math.max(.01,r.variance)));
-      const top=Math.max(...totals),idx=[];totals.forEach((x,i)=>{if(Math.abs(x-top)<.0001)idx.push(i)});
-      idx.forEach(i=>wins[i]+=1/idx.length);
-    }
-    rows.forEach((r,i)=>r.probability=wins[i]/sims*100);
+    // Always in the same owner order, so the odds only move when results do.
+    const order=new Map((state.players||[]).map((p,i)=>[p.name,i])),fixed=[...rows].sort((a,b)=>(order.get(a.name)??99)-(order.get(b.name)??99));
+    const odds=cvModel.titleOdds(fixed.map(r=>({expected:r.projected,variance:r.variance,games:r.w+r.l+(r.left||0)})));
+    fixed.forEach((r,i)=>r.probability=odds[i]);
     return rows.sort((a,b)=>b.winPct-a.winPct||b.w-a.w||b.projected-a.projected);
   }
 
@@ -1072,13 +1092,9 @@
   }
   function gameWinChance(g){
     if(!["SCHEDULED","IN"].includes(g.status))return null;
-    const homeLine=winLineFor(g.home),awayLine=winLineFor(g.away);
-    if(homeLine===null||awayLine===null)return null;
-    // Log5 matchup estimate from season win projections; +0.12 log-odds at home.
-    const clamp=p=>Math.max(.05,Math.min(.95,p));
-    const hp=clamp(homeLine/82),ap=clamp(awayLine/82);
-    const odds=Math.log(hp/(1-hp))-Math.log(ap/(1-ap))+.12;
-    const home=Math.round(100/(1+Math.exp(-odds)));
+    const model=forecast(cache.records);
+    if(!model[g.home]||!model[g.away]||winLineFor(g.home)===null||winLineFor(g.away)===null)return null;
+    const home=Math.max(1,Math.min(99,Math.round(cvModel.gameChance(model[g.home],model[g.away])*100)));
     return {home,away:100-home};
   }
 
@@ -1334,6 +1350,7 @@
       key:sydneyKey(new Date()),
       source:regularSeasonStarted()?"regular-season":"season-projection",
       at:new Date().toISOString(),
+      model:2,
       demo:!!demo,
       rows:rows.map((r,i)=>({name:r.name,rank:i+1,w:r.w,l:r.l,projected:+r.projected.toFixed(2),probability:+r.probability.toFixed(2)}))
     };
@@ -1657,7 +1674,9 @@
   function ownerContribution(name,records,sample=false){
     const owner=teamOwner(name),player=state.players.find(p=>p.name===owner);
     if(!player)return '<p class="team-chart-empty">This team is unassigned. Its contribution will appear once it has an owner.</p>';
-    const rows=(player.teams||[]).map(team=>({team,w:records[team]?.w}));
+    // Only wins earned while this owner has held the team.
+    const summary=ownerSummaries(records).find(r=>r.name===owner);
+    const rows=(player.teams||[]).map(team=>({team,w:fullRecords(records)||records[team]?summary?.teams.find(t=>t.name===team)?.ownerW:NaN}));
     if(rows.some(r=>!Number.isFinite(r.w)))return '<p class="team-chart-empty">Complete owner standings are not available yet. No contribution is estimated from missing records.</p>';
     const total=rows.reduce((n,r)=>n+r.w,0),mine=rows.find(r=>r.team===name)?.w||0,max=Math.max(1,...rows.map(r=>r.w));
     return '<p class="team-chart-summary">'+esc(owner)+' · '+(total?mine+' of '+total+' wins ('+Math.round(mine/total*100)+'%)':'No regular-season wins yet')+'</p><div class="team-owner-bars">'+rows.sort((a,b)=>b.w-a.w).map(r=>'<div class="team-owner-bar '+(r.team===name?'selected':'')+'" style="'+teamStyle(r.team)+'"><img src="'+teamLogo(r.team)+'" alt=""><span>'+esc(shortTeam(r.team))+'</span><div><i style="width:'+(r.w/max*100)+'%"></i></div><b>'+r.w+' W</b></div>').join("")+'</div>';
@@ -1950,6 +1969,9 @@
     nextSydneyKey,
     shiftDateKey,
     ownerSummaries,
+    leagueAt,
+    withMargins,
+    forecast,
     calculateProbabilities,
     competitionTidbits,
     records:()=>JSON.parse(JSON.stringify(cache.records||{})),
