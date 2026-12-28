@@ -263,60 +263,6 @@
     return movement;
   }
 
-  function scenarioRecords(records,g,homeWins){
-    const next={};
-    for(const [name,r] of Object.entries(records||{}))next[name]={...r};
-    if(!next[g.home])next[g.home]={w:0,l:0,rank:null};
-    if(!next[g.away])next[g.away]={w:0,l:0,rank:null};
-    if(homeWins){next[g.home].w++;next[g.away].l++}
-    else{next[g.away].w++;next[g.home].l++}
-    return next;
-  }
-
-  function flippedFinalRecords(records,g){
-    const next={};
-    for(const [name,r] of Object.entries(records||{}))next[name]={...r};
-    if(!next[g.home]||!next[g.away])return next;
-    if(g.homeWinner){
-      next[g.home].w=Math.max(0,next[g.home].w-1);next[g.away].l=Math.max(0,next[g.away].l-1);
-      next[g.home].l++;next[g.away].w++;
-    }else if(g.awayWinner){
-      next[g.away].w=Math.max(0,next[g.away].w-1);next[g.home].l=Math.max(0,next[g.home].l-1);
-      next[g.away].l++;next[g.home].w++;
-    }
-    return next;
-  }
-
-  function probabilityMap(rows){return new Map((rows||[]).map(r=>[r.name,r.probability]))}
-
-  function gameImpact(games,records,currentRows){
-    if(!games?.length)return [];
-    const current=probabilityMap(currentRows);
-    return games.map(g=>{
-      const ao=teamOwner(g.away),ho=teamOwner(g.home);
-      if(!ao&&!ho)return null;
-      let aRows,bRows,label;
-      if(g.status==="FINAL"){
-        aRows=currentRows;
-        bRows=calculateProbabilities(ownerSummaries(flippedFinalRecords(records,g)));
-        label="RESULT SWING";
-      }else{
-        aRows=calculateProbabilities(ownerSummaries(scenarioRecords(records,g,true)));
-        bRows=calculateProbabilities(ownerSummaries(scenarioRecords(records,g,false)));
-        label=g.status==="IN"?"LIVE SWING":"POSSIBLE SWING";
-      }
-      const a=probabilityMap(aRows),b=probabilityMap(bRows);
-      const owners=[...new Set([ao,ho].filter(Boolean))];
-      let swing=0,owner=null;
-      for(const o of owners){
-        const diff=Math.abs((a.get(o)||0)-(b.get(o)||0));
-        if(diff>swing){swing=diff;owner=o}
-      }
-      const actualDelta=g.status==="FINAL"&&owner?((current.get(owner)||0)-(b.get(owner)||0)):null;
-      return {...g,awayOwner:ao,homeOwner:ho,swing,owner,label,actualDelta};
-    }).filter(Boolean).sort((a,b)=>b.swing-a.swing||a.date-b.date);
-  }
-
   function demoCompetitionData(){
     const records={};
     TEAM_DATA.forEach((t,i)=>{
@@ -1829,7 +1775,7 @@
   }
   function updateCompetitionTicker(rows,games,recent,demo=false){
     competitionTickerRows=rows;
-    window.cvNerdStudio?.renderCompetitionBrief(rows,recent,demo);
+    window.cvDailyBrief?.render({rows,games,recent,tomorrow:cache.tomorrow,records:cache.records,demo});
     window.cvCompetitionTicker=competitionTickerItems(rows,games,recent,demo);
     if(document.querySelector(".screen.active")?.id==="competitionScreen")setTicker(window.cvCompetitionTicker,"COMP BOARD");
   }
